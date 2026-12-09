@@ -1,7 +1,32 @@
-# อธิบายโค้ดทั้งหมด (`src/main.cpp`)
+# อธิบายโค้ด (แยกเป็นโมดูลใน `src/`)
 
 > สถานะ: **คอมไพล์ผ่านแล้ว** แต่ **ยังไม่เคยรันบนบอร์ดจริง** และยังไม่ได้แฟลช
-> (อัปเดตหลังแก้: ใช้ median, สแกน address, Wi-Fi ไม่บล็อก, ปุ่ม Add Device = GPIO32)
+> หมายเหตุ: ส่วนที่ 1–12 ด้านล่างเขียนตอนโค้ดยังอยู่ในไฟล์เดียว (`main.cpp`) ตรรกะเหมือนเดิมทุกอย่าง
+> แต่ชื่อฟังก์ชัน/ตัวแปรเปลี่ยนไปตามตารางโมดูลนี้
+
+## โครงสร้างโมดูล
+
+| ไฟล์ | หน้าที่ | เรียกใช้โดย |
+|---|---|---|
+| `config.h` | ค่าคงที่ทั้งหมด (ขา, เวลา, ชื่อ Wi-Fi ตั้งค่า) | ทุกโมดูล |
+| `settings` | เกณฑ์ 4 ค่า (`fanOnTempC`, `fanOffTempC`, `pumpOnHumidityPct`, `pumpOffHumidityPct`) เก็บในแฟลช ตรวจความถูกต้อง | controller, web_server, menu |
+| `relays` | แตะขารีเลย์ที่เดียว: `setFan`, `setPump`, `allOff` | controller, web_server, menu |
+| `xymd02` | อ่าน Modbus RTU เซนเซอร์ตัวเดียว (CRC, timeout) | sensors |
+| `sensors` | สแกน address, อ่านหลายตัว, ค่ากลาง (median), ตรวจข้อมูลเก่า | controller, web_server, menu |
+| `controller` | hysteresis + โหมดปลอดภัย ทุก 10 วินาที | main |
+| `wifi_service` | Wi-Fi ไม่บล็อก + Wi-Fi ตั้งค่า (Controller-Setup) | main, web_server, menu |
+| `web_pages` / `web_server` | HTML ฝัง / เส้นทาง `/`, `/api/status`, `/save`, `/wifi` | main |
+| `buttons` | คลาส `Button` (debounce, กดค้างซ้ำ) + 5 ปุ่ม | menu |
+| `lcd_display` | จอ LCD ชั้นล่าง: หา address, พิมพ์ทีละบรรทัด | menu, main |
+| `menu` | หน้าหลัก/ค่าสด/แก้ค่า + Add Device กดค้าง | main |
+| `main.cpp` | ลำดับเริ่มต้น + `loop()` เรียกแต่ละโมดูล | - |
+
+กติกาตั้งชื่อ (สรุปไว้บนหัว `config.h`): namespace/ไฟล์ตัวพิมพ์เล็กใช้ `_` คั่น, ฟังก์ชัน/ตัวแปร camelCase,
+ค่าคงที่ `kCamelCase`, ตัวแปรภายในไฟล์ .cpp ลงท้าย `_`, หน่วยท้ายชื่อ (`Ms`, `C`, `Pct`)
+
+ชื่อใน JSON/ฟอร์มเว็บ: `fanOnTemp`, `fanOffTemp`, `pumpOnHum`, `pumpOffHum` (เปลี่ยนจาก tOn/tOff/hOn/hOff เดิม)
+
+---
 
 ## 1. ภาพรวมการทำงาน
 
