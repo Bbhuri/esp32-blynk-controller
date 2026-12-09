@@ -1,0 +1,5 @@
+.venv-pio/
+.pio/
+# สำเนาเฟิร์มแวร์เดิมมีรหัส Wi-Fi และ token ของระบบเก่า ห้าม push ขึ้นที่สาธารณะ
+firmware_backup.bin
+*.jpg
