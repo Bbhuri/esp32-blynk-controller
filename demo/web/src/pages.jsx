@@ -1,4 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
+import {
+  Badge, Button, Card, Group, Loader, Modal, ScrollArea, SegmentedControl, SimpleGrid, Slider, Stack, Switch, Table,
+  Text, ThemeIcon, Title,
+} from '@mantine/core';
+import { notifications } from '@mantine/notifications';
+import {
+  IconDownload, IconDroplet, IconHandStop, IconPropeller, IconSpray, IconTemperature,
+} from '@tabler/icons-react';
 import { api, session, timeText } from './api.js';
 import Chart from './Chart.jsx';
 
@@ -19,68 +27,147 @@ export function usePoll(path, ms = 3000) {
   return [data, () => setTick((n) => n + 1), failed];
 }
 
-const STATUS = { pending: '⏳ กำลังดำเนินการ', done: '✅ เสร็จสิ้น', failed: '❌ ผิดพลาด' };
-const ACTION = { on: 'เปิด', off: 'ปิด', auto: 'อัตโนมัติ' };
-const DEVICE = { fan: 'พัดลม', pump: 'ปั๊มน้ำ', estop: 'หยุดฉุกเฉิน' };
+export const ACTION = { on: 'เปิด', off: 'ปิด', auto: 'อัตโนมัติ' };
+export const DEVICE = { fan: 'พัดลม', pump: 'ปั๊มน้ำ', estop: 'หยุดฉุกเฉิน' };
+export const ROLE_NAME = { admin: 'ผู้ดูแลระบบ', keeper: 'ผู้ดูแลโรงเรือน' };
+export const showError = (error) => notifications.show({ color: 'red', title: 'ทำรายการไม่สำเร็จ', message: error.message });
 
-function Tile({ label, value, note }) {
+function Tile({ icon: Icon, color, label, value, note }) {
   return (
-    <div className="card tile">
-      <span className="muted">{label}</span>
-      <strong>{value}</strong>
-      <span className="muted">{note}</span>
-    </div>
+    <Card withBorder padding="md">
+      <Group gap="xs" wrap="nowrap">
+        <ThemeIcon variant="light" color={color} size="lg"><Icon size={20} /></ThemeIcon>
+        <Text size="sm" c="dimmed">{label}</Text>
+      </Group>
+      <Text fz={{ base: 24, sm: 30 }} fw={700} mt={6} className="tabular">{value}</Text>
+      <Text size="xs" c="dimmed">{note}</Text>
+    </Card>
+  );
+}
+
+/** สั่งพัดลมและปั๊ม ปุ่มที่ทึบคือโหมดที่ใช้อยู่ตอนนี้ */
+function Controls({ s, online }) {
+  const [busy, setBusy] = useState(null);
+  const [confirm, setConfirm] = useState(false);
+
+  const send = async (actuator, action) => {
+    const name = `${DEVICE[actuator]} ${ACTION[action]}`;
+    const id = `command-${actuator}`;
+    const finish = (ok, message) => notifications.update({
+      id, loading: false, autoClose: 5000, color: ok ? 'green' : 'red', title: ok ? 'สำเร็จ' : 'ไม่สำเร็จ', message,
+    });
+    setBusy(`${actuator} ${action}`);
+    notifications.hide(id);
+    notifications.show({ id, loading: true, autoClose: false, title: 'กำลังส่งคำสั่ง', message: name });
+    try {
+      const { command_id: commandId } = await api('/commands', { method: 'POST', body: { actuator, action, duration_s: 300 } });
+      for (let attempt = 0; attempt < 12; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        const row = (await api('/commands')).find((c) => c.id === commandId);
+        if (row && row.status !== 'pending') {
+          return finish(row.status === 'done', row.status === 'done' ? name : `${name}: ${row.reason}`);
+        }
+      }
+      return finish(false, `${name}: ไม่ได้รับการตอบรับ`);
+    } catch (error) {
+      return finish(false, error.message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const blocked = !online ? 'ตู้ออฟไลน์ จึงยังสั่งงานไม่ได้' : s.estop ? 'กำลังหยุดฉุกเฉิน ยกเลิกก่อนจึงจะสั่งได้' : '';
+
+  return (
+    <Card withBorder padding="md">
+      <Title order={4}>สั่งงาน</Title>
+      <Text size="sm" c="dimmed" mb="md">เปิดหรือปิดเองจะมีผล 5 นาที แล้วกลับเป็นอัตโนมัติ</Text>
+      <SimpleGrid cols={{ base: 1, md: 2 }} spacing="md">
+        {['fan', 'pump'].map((device) => {
+          const mode = s.manual?.includes(device) ? (s[device] ? 'on' : 'off') : 'auto';
+          return (
+            <div key={device}>
+              <Group justify="space-between" mb={6}>
+                <Text fw={600}>{DEVICE[device]}</Text>
+                <Badge variant="light" color={s[device] ? 'green' : 'gray'} tt="none">{s[device] ? 'กำลังทำงาน' : 'หยุดอยู่'}</Badge>
+              </Group>
+              <Button.Group>
+                {['on', 'off', 'auto'].map((action) => (
+                  <Button key={action} fullWidth h={44} aria-pressed={mode === action}
+                    variant={mode === action ? 'filled' : 'default'}
+                    loading={busy === `${device} ${action}`} disabled={!!blocked || (busy && busy !== `${device} ${action}`)}
+                    onClick={() => send(device, action)}>
+                    {ACTION[action]}
+                  </Button>
+                ))}
+              </Button.Group>
+            </div>
+          );
+        })}
+      </SimpleGrid>
+      {blocked && <Text size="sm" c="orange.8" mt="sm">{blocked}</Text>}
+      <Button fullWidth h={52} mt="md" color="red" variant={s.estop ? 'outline' : 'filled'} disabled={!online}
+        leftSection={<IconHandStop size={22} />}
+        onClick={() => (s.estop ? setConfirm(true) : send('estop', 'on'))}>
+        {s.estop ? 'ยกเลิกหยุดฉุกเฉิน' : 'หยุดฉุกเฉิน (ปิดทุกอย่างทันที)'}
+      </Button>
+      <Modal opened={confirm} onClose={() => setConfirm(false)} title="ยกเลิกหยุดฉุกเฉิน?" centered>
+        <Text size="sm">พัดลมและปั๊มจะกลับมาทำงานตามกฎอัตโนมัติ ตรวจให้แน่ใจว่าหน้างานปลอดภัยแล้ว</Text>
+        <Group justify="flex-end" mt="md">
+          <Button variant="default" onClick={() => setConfirm(false)}>ยังไม่ยกเลิก</Button>
+          <Button color="red" onClick={() => { setConfirm(false); send('estop', 'off'); }}>ยืนยันยกเลิก</Button>
+        </Group>
+      </Modal>
+    </Card>
   );
 }
 
 /** แถบเลื่อน: ใช้ค่าที่ผู้ใช้ลากไว้ก่อน จนกว่าค่าจากตู้จะตามมา */
-function Slider({ label, unit, value, onChange, ...range }) {
+function WeatherSlider({ label, unit, value, onSend, ...range }) {
   const [draft, setDraft] = useState(null);
   const timer = useRef();
-  const move = (event) => {
-    const next = +event.target.value;
-    setDraft(next);
-    onChange(next);
+  const commit = (next) => {
+    onSend(next);
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setDraft(null), 5000);
   };
   const shown = draft ?? value;
   return (
-    <label>{label} {shown} {unit}
-      <input type="range" {...range} value={shown} onChange={move} />
-    </label>
+    <div>
+      <Group justify="space-between" mb={4}>
+        <Text size="sm" fw={600}>{label}</Text>
+        <Text size="sm" className="tabular">{shown} {unit}</Text>
+      </Group>
+      <Slider size="lg" value={shown} onChange={setDraft} onChangeEnd={commit} label={null}
+        thumbProps={{ 'aria-label': `จำลอง${label}` }} {...range} />
+    </div>
   );
 }
 
-export function Dashboard({ live, role, notify }) {
-  const [minutes, setMinutes] = useState(30);
-  const [asTable, setAsTable] = useState(false);
-  const [rows] = usePoll(`/readings?minutes=${minutes}`, 5000);
-  const s = live?.state;
-  const online = live?.online;
+function Simulator({ sim }) {
+  const send = (body) => api('/sim', { method: 'POST', body }).catch(showError);
+  return (
+    <Card withBorder padding="md" bg="yellow.0" style={{ borderStyle: 'dashed' }}>
+      <Title order={4}>จำลองสภาพโรงเรือน</Title>
+      <Text size="sm" c="dimmed" mb="md">ใช้เฉพาะ demo แทนเซนเซอร์จริง ลองเลื่อนให้ร้อนหรือแห้งเพื่อดูระบบตอบสนอง</Text>
+      <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xl">
+        <WeatherSlider label="อุณหภูมิ" unit="°C" min={20} max={45} step={0.5} value={sim.temp} onSend={(temp) => send({ temp })} />
+        <WeatherSlider label="ความชื้น" unit="%RH" min={10} max={95} value={sim.hum} onSend={(hum) => send({ hum })} />
+      </SimpleGrid>
+      <Switch mt="md" size="md" label="จำลองเซนเซอร์เสีย" checked={sim.sensor_fail}
+        onChange={(e) => send({ sensor_fail: e.currentTarget.checked })} />
+    </Card>
+  );
+}
 
-  const send = async (actuator, action) => {
-    const name = `${DEVICE[actuator]} ${ACTION[action]}`;
-    try {
-      notify(`⏳ กำลังส่งคำสั่ง ${name}`);
-      const { command_id: id } = await api('/commands', { method: 'POST', body: { actuator, action, duration_s: 300 } });
-      for (let attempt = 0; attempt < 12; attempt += 1) {
-        await new Promise((resolve) => setTimeout(resolve, 1000));
-        const row = (await api('/commands')).find((c) => c.id === id);
-        if (row && row.status !== 'pending') {
-          return notify(row.status === 'done' ? `✅ ${name} สำเร็จ` : `❌ ${name} ไม่สำเร็จ: ${row.reason}`);
-        }
-      }
-      return notify(`❌ ${name}: ไม่ได้รับการตอบรับ`);
-    } catch (error) {
-      return notify(error.message);
-    }
-  };
-  const sim = (body) => api('/sim', { method: 'POST', body }).catch((e) => notify(e.message));
+function Readings() {
+  const [minutes, setMinutes] = useState('30');
+  const [view, setView] = useState('chart');
+  const [rows] = usePoll(`/readings?minutes=${minutes}`, 5000);
 
   const download = async () => {
     const response = await fetch('/api/export.csv', { headers: { Authorization: `Bearer ${session.get().token}` } }).catch(() => null);
-    if (!response?.ok) return notify('ดาวน์โหลดไม่สำเร็จ');
+    if (!response?.ok) return showError(new Error('ดาวน์โหลดไฟล์ไม่ได้'));
     const link = document.createElement('a');
     link.href = URL.createObjectURL(await response.blob());
     link.download = 'readings.csv';
@@ -88,190 +175,81 @@ export function Dashboard({ live, role, notify }) {
     return URL.revokeObjectURL(link.href);
   };
 
-  const modeOf = (device) => (s.estop ? 'หยุดฉุกเฉิน' : s.manual?.includes(device) ? 'สั่งด้วยผู้ใช้' : 'อัตโนมัติ');
-
-  if (!s) return <p className="card">ยังไม่ได้รับข้อมูลจากตู้ควบคุม</p>;
-
   return (
-    <>
-      {!online && <p className="card warn">⚠️ ตู้ออฟไลน์ ค่าที่เห็นเป็นค่าล่าสุดก่อนขาดการติดต่อ</p>}
-      <div className="grid tiles">
-        <Tile label="อุณหภูมิ" value={s.temp == null ? '—' : `${s.temp.toFixed(1)} °C`} note="ค่ากลางจาก 3 เซนเซอร์" />
-        <Tile label="ความชื้นอากาศ" value={s.hum == null ? '—' : `${s.hum.toFixed(1)} %RH`} note="ค่ากลางจาก 3 เซนเซอร์" />
-        <Tile label="พัดลม" value={s.fan ? '🟢 เปิด' : '⚪ ปิด'} note={modeOf('fan')} />
-        <Tile label="ปั๊มน้ำ (รด + พ่นหมอก)" value={s.pump ? '🟢 เปิด' : '⚪ ปิด'}
-          note={s.locked_seconds > 0 ? `พักอีก ${Math.ceil(s.locked_seconds / 60)} นาที` : modeOf('pump')} />
-      </div>
-
-      {role === 'keeper' && (
-        <section className="card">
-          <h3>สั่งงาน <span className="muted">(คำสั่งเปิด/ปิดมีผล 5 นาที แล้วกลับเป็นอัตโนมัติ)</span></h3>
-          {['fan', 'pump'].map((device) => (
-            <div className="row" key={device}>
-              <span className="label">{DEVICE[device]}</span>
-              {['on', 'off', 'auto'].map((action) => (
-                <button key={action} disabled={!online || s.estop} onClick={() => send(device, action)}>{ACTION[action]}</button>
-              ))}
-            </div>
-          ))}
-          <button className="danger" disabled={!online} onClick={() => send('estop', s.estop ? 'off' : 'on')}>
-            {s.estop ? 'ยกเลิกหยุดฉุกเฉิน' : '⛔ หยุดฉุกเฉิน'}
-          </button>
-        </section>
-      )}
-
-      {role === 'keeper' && <section className="card demo">
-        <h3>จำลองสภาพโรงเรือน <span className="muted">(ใช้เฉพาะ demo แทนเซนเซอร์จริง)</span></h3>
-        <div className="row">
-          <Slider label="อุณหภูมิ" unit="°C" min="20" max="45" step="0.5" value={s.sim.temp} onChange={(temp) => sim({ temp })} />
-          <Slider label="ความชื้น" unit="%RH" min="10" max="95" value={s.sim.hum} onChange={(hum) => sim({ hum })} />
-          <button onClick={() => sim({ sensor_fail: !s.sim.sensor_fail })}>
-            {s.sim.sensor_fail ? 'ซ่อมเซนเซอร์' : 'จำลองเซนเซอร์เสีย'}
-          </button>
-        </div>
-      </section>}
-
-      <div className="row filters">
-        <label>ช่วงเวลา{' '}
-          <select value={minutes} onChange={(e) => setMinutes(+e.target.value)}>
-            <option value={30}>30 นาที</option>
-            <option value={180}>3 ชั่วโมง</option>
-            <option value={1440}>24 ชั่วโมง</option>
-            <option value={20160}>14 วัน</option>
-          </select>
-        </label>
-        <button onClick={() => setAsTable(!asTable)}>{asTable ? 'ดูเป็นกราฟ' : 'ดูเป็นตาราง'}</button>
-        <button onClick={download}>ดาวน์โหลด CSV</button>
-      </div>
-      {asTable ? (
-        <Table head={['เวลา', 'อุณหภูมิ (°C)', 'ความชื้น (%RH)']}
-          rows={[...(rows || [])].reverse().map((r) => [timeText(r.t), r.temp?.toFixed(1), r.hum?.toFixed(1)])} />
+    <Stack gap="sm">
+      <Group justify="space-between">
+        <Title order={4}>ข้อมูลย้อนหลัง</Title>
+        <Group gap="xs">
+          <SegmentedControl value={view} onChange={setView} aria-label="รูปแบบการแสดง"
+            data={[{ value: 'chart', label: 'กราฟ' }, { value: 'table', label: 'ตาราง' }]} />
+          <Button variant="default" leftSection={<IconDownload size={16} />} onClick={download}>CSV</Button>
+        </Group>
+      </Group>
+      <SegmentedControl fullWidth value={minutes} onChange={setMinutes} aria-label="ช่วงเวลา"
+        data={[
+          { value: '30', label: '30 นาที' }, { value: '180', label: '3 ชม.' },
+          { value: '1440', label: '24 ชม.' }, { value: '20160', label: '14 วัน' },
+        ]} />
+      {view === 'table' ? (
+        <Card withBorder padding={0}>
+          <ScrollArea h={340}>
+            <Table stickyHeader striped className="tabular">
+              <Table.Thead>
+                <Table.Tr><Table.Th>เวลา</Table.Th><Table.Th>°C</Table.Th><Table.Th>%RH</Table.Th></Table.Tr>
+              </Table.Thead>
+              <Table.Tbody>
+                {[...(rows || [])].reverse().map((r) => (
+                  <Table.Tr key={r.t}>
+                    <Table.Td>{timeText(r.t)}</Table.Td>
+                    <Table.Td>{r.temp?.toFixed(1)}</Table.Td>
+                    <Table.Td>{r.hum?.toFixed(1)}</Table.Td>
+                  </Table.Tr>
+                ))}
+              </Table.Tbody>
+            </Table>
+          </ScrollArea>
+        </Card>
       ) : (
-        <div className="grid charts">
+        <SimpleGrid cols={{ base: 1, lg: 2 }}>
           <Chart title="อุณหภูมิ" unit="°C" color="#eb6834" rows={rows || []} field="temp" />
           <Chart title="ความชื้นอากาศ" unit="%RH" color="#2a78d6" rows={rows || []} field="hum" />
-        </div>
+        </SimpleGrid>
       )}
-    </>
+    </Stack>
   );
 }
 
-function Table({ head, rows }) {
-  return (
-    <div className="card scroll">
-      <table>
-        <thead><tr>{head.map((h) => <th key={h}>{h}</th>)}</tr></thead>
-        <tbody>
-          {rows.length === 0 && <tr><td colSpan={head.length} className="muted">ยังไม่มีรายการ</td></tr>}
-          {rows.map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j}>{c}</td>)}</tr>)}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-const FIELDS = [
-  ['fan_on_temp', 'เปิดพัดลมเมื่ออุณหภูมิสูงกว่า (°C)'],
-  ['fan_off_temp', 'ปิดพัดลมเมื่อต่ำกว่า (°C)'],
-  ['pump_on_hum', 'เปิดปั๊มเมื่อความชื้นต่ำกว่า (%RH)'],
-  ['pump_off_hum', 'ปิดปั๊มเมื่อสูงกว่า (%RH)'],
-  ['water_minutes', 'รดตามเวลาครั้งละ (นาที)'],
-  ['max_run_minutes', 'ปั๊มทำงานต่อเนื่องสูงสุด (นาที)'],
-  ['rest_minutes', 'พักหลังถูกตัด (นาที)'],
-];
-
-export function Settings({ role, notify }) {
-  const [form, setForm] = useState(null);
-  const show = (c) => setForm({ ...c, water_times: c.water_times.join(', ') });
-  useEffect(() => {
-    api('/config').then(show).catch((e) => notify(e.message));
-  }, []);
-  if (!form) return null;
-  const readOnly = role !== 'keeper';
-
-  const save = (event) => {
-    event.preventDefault();
-    const body = { ...form, water_times: form.water_times.split(/[,\s]+/).filter(Boolean).map((t) => t.replace('.', ':').padStart(5, '0')) };
-    FIELDS.forEach(([key]) => { body[key] = Number(body[key]); });
-    api('/config', { method: 'PUT', body }).then((saved) => { show(saved); notify('บันทึกค่าตั้งแล้ว'); }).catch((e) => notify(e.message));
-  };
-
-  return (
-    <form className="card form" onSubmit={save}>
-      <h3>กฎควบคุม {readOnly && <span className="muted">(ดูได้อย่างเดียว)</span>}</h3>
-      <label>เวลารดน้ำ (เช้า, เย็น)
-        <input value={form.water_times} disabled={readOnly} onChange={(e) => setForm({ ...form, water_times: e.target.value })} />
-      </label>
-      {!form.water_times.trim() && <p role="status">⚠️ ไม่ได้ใส่เวลา = ปิดการรดน้ำตามเวลา</p>}
-      {FIELDS.map(([key, label]) => (
-        <label key={key}>{label}
-          <input type="number" step="any" required value={form[key]} disabled={readOnly}
-            onChange={(e) => setForm({ ...form, [key]: e.target.value })} />
-        </label>
-      ))}
-      {!readOnly && <button className="primary">บันทึก</button>}
-    </form>
-  );
-}
-
-/** แปลงค่าตั้งที่บันทึกไว้ (JSON) เป็นข้อความอ่านง่าย */
-function detailText(target) {
-  if (!target.startsWith('{')) {
-    const [device, action] = target.split(' ');
-    return DEVICE[device] ? `${DEVICE[device]} ${ACTION[action]}` : target;
+export function Dashboard({ live, role }) {
+  const s = live?.state;
+  if (!s) {
+    return (
+      <Card withBorder padding="xl">
+        <Stack align="center" gap="xs">
+          <Loader />
+          <Text c="dimmed">กำลังรอข้อมูลจากตู้ควบคุม</Text>
+        </Stack>
+      </Card>
+    );
   }
-  const c = JSON.parse(target);
-  return `รดน้ำ ${c.water_times.join(', ') || 'ปิด'} ครั้งละ ${c.water_minutes} นาที · พัดลม ${c.fan_on_temp}/${c.fan_off_temp} °C · `
-    + `ปั๊ม ${c.pump_on_hum}/${c.pump_off_hum} %RH · สูงสุด ${c.max_run_minutes} นาที พัก ${c.rest_minutes} นาที`;
-}
+  const modeOf = (device) => (s.estop ? 'หยุดฉุกเฉิน' : s.manual?.includes(device) ? 'สั่งด้วยผู้ใช้' : 'ทำงานอัตโนมัติ');
+  const sensor = (value) => (value == null ? 'เซนเซอร์ไม่ตอบสนอง' : 'ค่ากลางจาก 3 เซนเซอร์');
 
-export function History({ role, notify }) {
-  const [alerts, reloadAlerts] = usePoll('/alerts');
-  const [commands] = usePoll('/commands', 2000);
-  const [logs] = usePoll('/audit', 5000);
-  const ack = (id) => api(`/alerts/${id}/ack`, { method: 'POST' }).then(reloadAlerts).catch((e) => notify(e.message));
   return (
     <>
-      <h3>การแจ้งเตือน</h3>
-      <Table head={['เวลา', 'รายละเอียด', 'การรับทราบ']}
-        rows={(alerts || []).map((a) => [timeText(a.created_at), `⚠️ ${a.message}`,
-          a.ack_by ? `✅ ${a.ack_by}` : role === 'keeper' ? <button onClick={() => ack(a.id)}>รับทราบ</button> : 'ยังไม่รับทราบ'])} />
-      <h3>คำสั่งควบคุม</h3>
-      <Table head={['เวลา', 'ผู้สั่ง', 'คำสั่ง', 'สถานะ', 'เหตุผล']}
-        rows={(commands || []).map((c) => [timeText(c.created_at), c.user, `${DEVICE[c.actuator_id]} ${ACTION[c.action]}`, STATUS[c.status], c.reason])} />
-      <h3>ประวัติการใช้งานและการแก้ค่า</h3>
-      <Table head={['เวลา', 'ผู้ใช้', 'การกระทำ', 'รายละเอียด']}
-        rows={(logs || []).map((l) => [timeText(l.created_at), l.user, l.action, detailText(l.target)])} />
-    </>
-  );
-}
-
-export function Users({ notify }) {
-  const [users, reload] = usePoll('/users', 10000);
-  const [form, setForm] = useState({ name: '', password: '', role: 'keeper' });
-  const set = (key) => (e) => setForm({ ...form, [key]: e.target.value });
-  const add = (event) => {
-    event.preventDefault();
-    api('/users', { method: 'POST', body: form })
-      .then(() => { notify('เพิ่มผู้ใช้แล้ว'); setForm({ name: '', password: '', role: 'keeper' }); reload(); })
-      .catch((e) => notify(e.message));
-  };
-  const roleName = { admin: 'ผู้ดูแลระบบ', keeper: 'ผู้ดูแลโรงเรือน' };
-  return (
-    <>
-      <Table head={['ชื่อผู้ใช้', 'บทบาท']} rows={(users || []).map((u) => [u.name, roleName[u.role]])} />
-      <form className="card form" onSubmit={add}>
-        <h3>เพิ่มผู้ใช้</h3>
-        <label>ชื่อผู้ใช้<input required minLength={3} value={form.name} onChange={set('name')} /></label>
-        <label>รหัสผ่าน (อย่างน้อย 8 ตัว)<input type="password" required minLength={8} value={form.password} onChange={set('password')} /></label>
-        <label>บทบาท
-          <select value={form.role} onChange={set('role')}>
-            <option value="keeper">ผู้ดูแลโรงเรือน</option>
-            <option value="admin">ผู้ดูแลระบบ</option>
-          </select>
-        </label>
-        <button className="primary">เพิ่ม</button>
-      </form>
+      <SimpleGrid cols={{ base: 2, md: 4 }} spacing={{ base: 'xs', sm: 'md' }}>
+        <Tile icon={IconTemperature} color="orange" label="อุณหภูมิ"
+          value={s.temp == null ? '—' : `${s.temp.toFixed(1)} °C`} note={sensor(s.temp)} />
+        <Tile icon={IconDroplet} color="blue" label="ความชื้น"
+          value={s.hum == null ? '—' : `${s.hum.toFixed(1)} %`} note={sensor(s.hum)} />
+        <Tile icon={IconPropeller} color={s.fan ? 'green' : 'gray'} label="พัดลม"
+          value={s.fan ? 'เปิด' : 'ปิด'} note={modeOf('fan')} />
+        <Tile icon={IconSpray} color={s.pump ? 'green' : 'gray'} label="ปั๊มน้ำ"
+          value={s.pump ? 'เปิด' : 'ปิด'}
+          note={s.locked_seconds > 0 ? `พักอีก ${Math.ceil(s.locked_seconds / 60)} นาที` : modeOf('pump')} />
+      </SimpleGrid>
+      {role === 'keeper' && <Controls s={s} online={live.online} />}
+      {role === 'keeper' && s.sim && <Simulator sim={s.sim} />}
+      <Readings />
     </>
   );
 }
