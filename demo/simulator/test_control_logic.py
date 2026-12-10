@@ -36,6 +36,15 @@ class ControlLogicTest(unittest.TestCase):
         c.step(600 + 3600, DAY + "11:10", 30, 20, False)
         self.assertTrue(c.pump)
 
+    def test_zero_rest_still_stops_once(self):
+        c = Controller()
+        c.config["rest_minutes"] = 0
+        c.step(0, DAY + "10:00", 30, 20, False)
+        c.step(600, DAY + "10:10", 30, 20, False)
+        self.assertFalse(c.pump)
+        self.assertEqual(c.step(602, DAY + "10:10", 30, 20, False), [])
+        self.assertTrue(c.pump)
+
     def test_manual_command_expires_and_cannot_beat_lock(self):
         c = Controller()
         c.set_manual("pump", True, 100)

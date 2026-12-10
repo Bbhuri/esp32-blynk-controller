@@ -20,6 +20,9 @@ export default function Chart({ title, unit, color, rows, field }) {
   const high = Math.ceil(Math.max(...values) + 1);
   const t0 = new Date(points[0].t).getTime();
   const span = new Date(points.at(-1).t).getTime() - t0 || 1;
+  const label = (iso) => (span > 86400000
+    ? new Date(iso).toLocaleString('th-TH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+    : clock(iso));
   const x = (p) => L + ((new Date(p.t).getTime() - t0) / span) * (W - L - R);
   const y = (v) => T + (1 - (v - low) / (high - low)) * (H - T - B);
 
@@ -33,7 +36,7 @@ export default function Chart({ title, unit, color, rows, field }) {
   return (
     <section className="card">
       <h3>{title} ({unit})</h3>
-      <p className="muted">{clock(shown.t)} · <b>{shown[field].toFixed(1)} {unit}</b></p>
+      <p className="muted">{label(shown.t)} · <b>{shown[field].toFixed(1)} {unit}</b></p>
       <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${title} ตามเวลา`} onPointerMove={move} onPointerLeave={() => setHover(null)}>
         {[0, 0.5, 1].map((f) => {
           const v = low + f * (high - low);
@@ -44,8 +47,8 @@ export default function Chart({ title, unit, color, rows, field }) {
             </g>
           );
         })}
-        <text x={L} y={H - 6}>{clock(points[0].t)}</text>
-        <text x={W - R} y={H - 6} textAnchor="end">{clock(points.at(-1).t)}</text>
+        <text x={L} y={H - 6}>{label(points[0].t)}</text>
+        <text x={W - R} y={H - 6} textAnchor="end">{label(points.at(-1).t)}</text>
         <polyline fill="none" stroke={color} strokeWidth="2" strokeLinejoin="round"
           points={points.map((p) => `${x(p)},${y(p[field])}`).join(' ')} />
         {hover && <line x1={x(shown)} x2={x(shown)} y1={T} y2={H - B} stroke="#8a897f" />}

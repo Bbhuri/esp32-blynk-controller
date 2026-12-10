@@ -1,4 +1,4 @@
-import { StrictMode, useState } from 'react';
+import { StrictMode, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { api, session } from './api.js';
 import { Dashboard, History, Settings, Users, usePoll } from './pages.jsx';
@@ -28,17 +28,20 @@ function Login({ onLogin }) {
 function Shell({ user, onLogout }) {
   const [tab, setTab] = useState('ภาพรวม');
   const [message, setMessage] = useState('');
-  const [live] = usePoll('/state', 2000);
+  const [data, , failed] = usePoll('/state', 2000);
+  const live = data && { ...data, online: !failed && data.online };
+  const timer = useRef();
   const notify = (text) => {
     setMessage(text);
-    setTimeout(() => setMessage(''), 4000);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setMessage(''), 4000);
   };
   const tabs = ['ภาพรวม', 'ตั้งค่า', 'ประวัติและแจ้งเตือน', ...(user.role === 'admin' ? ['ผู้ใช้'] : [])];
   return (
     <main>
       <header>
         <h2>🌱 โรงเรือน 1</h2>
-        <span className="badge">{live?.online ? '🟢 ตู้ออนไลน์' : '🔴 ตู้ออฟไลน์'}</span>
+        <span className="badge">{failed ? '🔴 ติดต่อเซิร์ฟเวอร์ไม่ได้' : live?.online ? '🟢 ตู้ออนไลน์' : '🔴 ตู้ออฟไลน์'}</span>
         {live?.state?.estop && <span className="badge alarm">⛔ หยุดฉุกเฉิน</span>}
         <span className="spacer" />
         <span>{user.name} · {user.role === 'admin' ? 'ผู้ดูแลระบบ' : 'ผู้ดูแลโรงเรือน'}</span>

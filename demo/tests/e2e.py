@@ -1,0 +1,200 @@
+"""ทดสอบทั้งวงจร: เว็บ API -> MQTT -> ตู้จำลอง -> ฐานข้อมูล (รันผ่าน demo/test.sh)"""
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+DEMO = Path(__file__).resolve().parent.parent
+URL = f"http://127.0.0.1:{os.environ['APP_PORT']}"
+failures = []
+processes = {}
+
+
+def start_server():
+    processes["server"] = subprocess.Popen(
+        [str(DEMO / ".venv/bin/uvicorn"), "app:app", "--app-dir", str(DEMO / "server"),
+         "--host", "127.0.0.1", "--port", os.environ["APP_PORT"], "--log-level", "warning"])
+    for _ in range(60):
+        try:
+            urllib.request.urlopen(URL + "/", timeout=2)
+            return
+        except OSError:
+            time.sleep(0.5)
+    raise SystemExit("server did not start")
+
+
+def start_sim():
+    processes["sim"] = subprocess.Popen([str(DEMO / ".venv/bin/python"), "device_sim.py"], cwd=DEMO / "simulator")
+
+
+def stop(name):
+    processes[name].terminate()
+    processes[name].wait(timeout=15)
+
+
+def compose(*args):
+    subprocess.run(["docker", "compose", "-f", str(DEMO / "tests/compose.yml"), *args], check=True,
+                   capture_output=True)
+
+
+def call(path, method="GET", body=None, token=None):
+    request = urllib.request.Request(
+        URL + "/api" + path, method=method, data=None if body is None else json.dumps(body).encode(),
+        headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"})
+    try:
+        with urllib.request.urlopen(request, timeout=15) as r:
+            raw = r.read().decode()
+            return r.status, json.loads(raw) if r.headers.get_content_type() == "application/json" else raw
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode()
+
+
+def check(name, ok, detail=""):
+    print("PASS" if ok else "FAIL", name, "" if ok else str(detail)[:300], flush=True)
+    if not ok:
+        failures.append(name)
+
+
+def wait_for(condition, seconds=10):
+    end = time.time() + seconds
+    while time.time() < end:
+        try:
+            if condition():
+                return True
+        except (KeyError, TypeError, IndexError):
+            pass
+        time.sleep(0.5)
+    return False
+
+
+def login(name, password):
+    return call("/login", "POST", {"name": name, "password": password})
+
+
+def run():
+    start_server()
+    start_sim()
+    keeper = login("keeper", os.environ["KEEPER_PASSWORD"])[1]["token"]
+    admin = login("admin", os.environ["ADMIN_PASSWORD"])[1]["token"]
+
+    def get(path):
+        return call(path, token=keeper)[1]
+
+    def state():
+        return get("/state")["state"]
+
+    def sim(**body):
+        call("/sim", "POST", body, keeper)
+
+    def command(actuator, action):
+        status, data = call("/commands", "POST", {"actuator": actuator, "action": action}, keeper)
+        if status != 200:
+            return status, data
+        row = {}
+
+        def answered():
+            row.update(next(c for c in get("/commands") if c.get("id") == data["command_id"]))
+            return row["status"] != "pending"
+
+        wait_for(answered)
+        return row.get("status"), row.get("reason")
+
+    print("--- สิทธิ์และการเข้าสู่ระบบ")
+    check("ไม่ล็อกอินถูกปฏิเสธ", call("/state")[0] == 401)
+    check("รหัสผิดถูกปฏิเสธ", login("keeper", "wrong")[0] == 401)
+    status = login("keeper", "x" * 200)[0]
+    check("รหัสยาวผิดปกติไม่ทำให้ระบบล่ม", status == 401, status)
+    status = call("/users", "POST", {"name": "thai", "password": "ก" * 40, "role": "keeper"}, admin)[0]
+    check("รหัสภาษาไทยยาวเกินได้ข้อความผิดพลาด ไม่ใช่ 500", status in (400, 422), status)
+    status = call("/users", "POST", {"name": "    ", "password": "long-enough-1", "role": "keeper"}, admin)[0]
+    check("ชื่อผู้ใช้ว่างเปล่าถูกปฏิเสธ", status == 422, status)
+    check("ผู้ดูแลระบบสั่งงานไม่ได้", call("/commands", "POST", {"actuator": "fan", "action": "on"}, admin)[0] == 403)
+    check("ผู้ดูแลระบบแก้ค่าตั้งไม่ได้", call("/config", "PUT", get("/config"), admin)[0] == 403)
+    check("ผู้ดูแลโรงเรือนจัดการผู้ใช้ไม่ได้", call("/users", token=keeper)[0] == 403)
+    check("ผู้ดูแลระบบจำลองสภาพไม่ได้", call("/sim", "POST", {"temp": 40}, admin)[0] == 403)
+    new = {"name": "somchai", "password": "long-enough-1", "role": "keeper"}
+    check("เพิ่มผู้ใช้ได้", call("/users", "POST", new, admin)[0] == 200)
+    check("ชื่อซ้ำถูกปฏิเสธ", call("/users", "POST", new, admin)[0] == 409)
+    check("ผู้ใช้ใหม่ล็อกอินได้", login("somchai", "long-enough-1")[0] == 200)
+
+    print("--- ควบคุม")
+    check("ตู้จำลองออนไลน์", wait_for(lambda: get("/state")["online"]))
+    sim(temp=38, hum=60, sensor_fail=False)
+    check("ร้อน -> พัดลมเปิด", wait_for(lambda: state()["fan"]))
+    sim(temp=30)
+    check("เย็นลง -> พัดลมปิด", wait_for(lambda: not state()["fan"]))
+    result = command("pump", "on")
+    check("สั่งเปิดปั๊มสำเร็จ", result[0] == "done" and wait_for(lambda: state()["pump"]), result)
+    command("estop", "on")
+    check("หยุดฉุกเฉินปิดทุกอย่าง", wait_for(lambda: state()["estop"] and not state()["pump"]))
+    result = command("fan", "on")
+    check("สั่งตอนหยุดฉุกเฉินถูกปฏิเสธ", result[0] == "failed", result)
+    command("estop", "off")
+    command("pump", "auto")
+
+    config = get("/config")
+    check("ค่าตั้งสลับกันถูกปฏิเสธ", call("/config", "PUT", {**config, "fan_off_temp": 40}, keeper)[0] == 400)
+    check("เวลารูปแบบผิดถูกปฏิเสธ", call("/config", "PUT", {**config, "water_times": ["25:00"]}, keeper)[0] == 400)
+    now = time.localtime(time.time() + 61 - time.localtime().tm_sec)
+    call("/config", "PUT", {**config, "water_times": [time.strftime("%H:%M", now)], "water_minutes": 0.1}, keeper)
+    check("ถึงเวลารดน้ำ -> ปั๊มเปิดเอง", wait_for(lambda: state()["pump"], 75))
+    check("ครบเวลารด -> ปั๊มปิด", wait_for(lambda: not state()["pump"], 20))
+
+    call("/config", "PUT", {**config, "water_times": [], "max_run_minutes": 0.1, "rest_minutes": 0}, keeper)
+    before = len(get("/alerts"))
+    sim(hum=20)
+    time.sleep(15)
+    cutoffs = len(get("/alerts")) - before
+    check("พัก 0 นาที ไม่แจ้งเตือนรัว", cutoffs <= 3, f"{cutoffs} alerts in 15 s")
+    call("/config", "PUT", {**config, "max_run_minutes": 0.1}, keeper)
+    check("ปั๊มถูกตัดและเข้าช่วงพัก", wait_for(lambda: state()["locked_seconds"] > 3500 and not state()["pump"], 20))
+    result = command("pump", "on")
+    check("สั่งปั๊มช่วงพักถูกปฏิเสธ", result[0] == "failed", result)
+    sim(sensor_fail=True)
+    check("เซนเซอร์เสีย -> พัดลมปิด", wait_for(lambda: state()["temp"] is None and not state()["fan"]))
+    check("แจ้งเตือนเซนเซอร์เสีย", wait_for(lambda: any(a["type"] == "sensor_lost" for a in get("/alerts"))))
+    alert = get("/alerts")[0]
+    call(f"/alerts/{alert['id']}/ack", "POST", token=keeper)
+    check("รับทราบการแจ้งเตือนได้", next(a for a in get("/alerts") if a["id"] == alert["id"])["ack_by"] == "keeper")
+    sim(sensor_fail=False, hum=55, temp=32)
+    call("/config", "PUT", config, keeper)
+
+    print("--- ความทนทาน")
+
+    def largest_gap():
+        rows = get("/export.csv").splitlines()[1:]
+        times = sorted({time.mktime(time.strptime(r[:19], "%Y-%m-%dT%H:%M:%S")) for r in rows if r.split(",")[1] == "1"})
+        recent = [t for t in times if t >= times[-1] - 45]
+        return max(b - a for a, b in zip(recent, recent[1:]))
+
+    for label, down, up in (("broker ขาด", lambda: compose("stop", "mqtt"), lambda: compose("start", "mqtt")),
+                            ("เซิร์ฟเวอร์ดับ", lambda: stop("server"), start_server)):
+        time.sleep(12)
+        down()
+        time.sleep(20)
+        up()
+        wait_for(lambda: get("/state")["online"], 30)
+        time.sleep(12)
+        gap = largest_gap()
+        check(f"{label} 20 วินาที -> ส่งข้อมูลย้อนหลังครบ", gap <= 9, f"gap {gap:.0f} s")
+
+    stop("sim")
+    check("ตู้ดับ -> แสดงออฟไลน์", wait_for(lambda: not get("/state")["online"], 20))
+    check("ออฟไลน์แล้วสั่งงานไม่ได้", call("/commands", "POST", {"actuator": "fan", "action": "on"}, keeper)[0] == 503)
+    stop("server")
+    start_server()
+    time.sleep(2)
+    check("เซิร์ฟเวอร์รีสตาร์ตแล้วไม่โชว์ตู้ที่ดับว่าออนไลน์", not get("/state")["online"])
+
+
+try:
+    run()
+finally:
+    for process in processes.values():
+        process.terminate()
+print(f"\nไม่ผ่าน {len(failures)} ข้อ" if failures else "\nผ่านทุกข้อ")
+sys.exit(1 if failures else 0)

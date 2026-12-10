@@ -18,11 +18,11 @@ from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 from psycopg.rows import dict_row
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 BASE = "gl/gh1/"
 ROOT = Path(__file__).parent
-DB_URL = f"postgresql://greenhouse:{os.environ['DB_PASSWORD']}@127.0.0.1:5433/greenhouse"
+DB_URL = f"postgresql://greenhouse:{os.environ['DB_PASSWORD']}@127.0.0.1:{os.environ.get('DB_PORT', 5433)}/greenhouse"
 SECRET = os.environ["JWT_SECRET"]
 ACK_TIMEOUT_S = 10
 
@@ -40,6 +40,10 @@ def query(sql, params=(), one=False):
 
 def audit(user_id, action, target=""):
     query("INSERT INTO audit_logs (user_id, action, target) VALUES (%s,%s,%s)", (user_id, action, target))
+
+
+def too_long(password):
+    return len(password.encode()) > 72  # ข้อจำกัดของ bcrypt
 
 
 def hash_password(password):
@@ -71,6 +75,7 @@ def current_config():
 def on_connect(client, *_):
     for topic in ("telemetry", "state", "ack", "alert"):
         client.subscribe(BASE + topic, qos=1)
+    client.publish(BASE + "server", json.dumps({"online": True}), qos=1, retain=True)
     config = current_config()
     if config:
         client.publish(BASE + "config", json.dumps(config), qos=1, retain=True)
@@ -81,7 +86,8 @@ def on_message(client, userdata, message):
         data = json.loads(message.payload)
         topic = message.topic.removeprefix(BASE)
         if topic == "state":
-            state.update(data=data, received=time.time())
+            # ค่าที่ค้างใน broker (retain) เอาไว้แสดง แต่ไม่นับว่าตู้ยังออนไลน์
+            state.update(data=data, received=0.0 if message.retain else time.time())
         elif topic == "telemetry":
             query("INSERT INTO readings (sensor_id, temperature, humidity, read_at, seq_no) VALUES (%s,%s,%s,%s,%s) "
                   "ON CONFLICT DO NOTHING", (data["addr"], data["temp"], data["hum"], data["read_at"], data["seq"]))
@@ -92,7 +98,8 @@ def on_message(client, userdata, message):
                 query("INSERT INTO command_events (command_id, status, detail) VALUES (%s,%s,%s)",
                       (row["id"], data["status"], data.get("reason", "")))
         elif topic == "alert":
-            query("INSERT INTO alerts (greenhouse_id, type, message) VALUES (1,%s,%s)", (data["type"], data["message"]))
+            query("INSERT INTO alerts (greenhouse_id, type, message, created_at) VALUES (1,%s,%s,%s)",
+                  (data["type"], data["message"], data["time"]))
     except Exception as error:  # ข้อความเสียหนึ่งรายการต้องไม่ทำให้เธรด MQTT หยุด
         print("MQTT message error:", error)
 
@@ -102,9 +109,14 @@ async def lifespan(_):
     init_db()
     bus.username_pw_set(os.environ["MQTT_USER"], os.environ["MQTT_PASSWORD"])
     bus.on_connect, bus.on_message = on_connect, on_message
-    bus.connect_async("127.0.0.1", 1883)
+    bus.will_set(BASE + "server", json.dumps({"online": False}), qos=1, retain=True)
+    bus.reconnect_delay_set(1, 5)
+    bus.connect_async("127.0.0.1", int(os.environ.get("MQTT_PORT", 1883)))
     bus.loop_start()
     yield
+    if bus.is_connected():
+        bus.publish(BASE + "server", json.dumps({"online": False}), qos=1, retain=True).wait_for_publish(2)
+    bus.disconnect()
     bus.loop_stop()
 
 
@@ -142,7 +154,7 @@ keeper, admin = require("keeper"), require("admin")
 @app.post("/api/login")
 def login(body: Login):
     user = query("SELECT * FROM users WHERE name=%s", (body.name,), one=True)
-    if not user or not bcrypt.checkpw(body.password.encode(), user["password_hash"].encode()):
+    if not user or too_long(body.password) or not bcrypt.checkpw(body.password.encode(), user["password_hash"].encode()):
         raise HTTPException(401, "ชื่อหรือรหัสผ่านไม่ถูกต้อง")
     token = jwt.encode({"sub": str(user["id"]), "exp": datetime.now(timezone.utc) + timedelta(hours=12)}, SECRET)
     audit(user["id"], "เข้าสู่ระบบ")
@@ -175,7 +187,7 @@ def export_csv(user=Depends(current_user)):
     out = io.StringIO()
     writer = csv.writer(out)
     writer.writerow(["read_at", "sensor", "temperature_c", "humidity_pct"])
-    writer.writerows([[r["read_at"].isoformat(), r["sensor_id"], r["temperature"], r["humidity"]] for r in rows])
+    writer.writerows([[r["read_at"].astimezone().isoformat(), r["sensor_id"], r["temperature"], r["humidity"]] for r in rows])
     return Response(out.getvalue(), media_type="text/csv",
                     headers={"Content-Disposition": "attachment; filename=readings.csv"})
 
@@ -204,7 +216,7 @@ def send_command(body: Command, user=Depends(keeper)):
 def list_commands(user=Depends(current_user)):
     query("UPDATE commands SET status='failed', reason='ไม่ได้รับการตอบรับ' "
           "WHERE status='pending' AND created_at < now() - make_interval(secs => %s)", (ACK_TIMEOUT_S,))
-    return query("SELECT c.created_at, u.name AS user, c.actuator_id, c.action, c.duration_s, c.status, c.reason "
+    return query("SELECT c.id, c.created_at, u.name AS user, c.actuator_id, c.action, c.duration_s, c.status, c.reason "
                  "FROM commands c JOIN users u ON u.id=c.user_id ORDER BY c.created_at DESC LIMIT 50")
 
 
@@ -262,6 +274,7 @@ def list_audit(user=Depends(current_user)):
 
 
 class NewUser(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
     name: str = Field(min_length=3, max_length=40)
     password: str = Field(min_length=8, max_length=72)
     role: str = Field(pattern="^(admin|keeper)$")
@@ -274,6 +287,8 @@ def list_users(user=Depends(admin)):
 
 @app.post("/api/users")
 def add_user(body: NewUser, user=Depends(admin)):
+    if too_long(body.password):
+        raise HTTPException(400, "รหัสผ่านยาวเกินไป (ภาษาไทยได้ไม่เกิน 24 ตัว)")
     row = query("INSERT INTO users (name, password_hash, role) VALUES (%s,%s,%s) ON CONFLICT (name) DO NOTHING RETURNING id",
                 (body.name, hash_password(body.password), body.role), one=True)
     if not row:
@@ -290,7 +305,7 @@ class Weather(BaseModel):
 
 
 @app.post("/api/sim")
-def simulate(body: Weather, user=Depends(current_user)):
+def simulate(body: Weather, user=Depends(keeper)):
     bus.publish(BASE + "sim", json.dumps(body.model_dump(exclude_none=True)), qos=1)
     return {"ok": True}
 

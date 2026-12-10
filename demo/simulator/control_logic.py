@@ -73,12 +73,14 @@ class Controller:
         pump = self.manual["pump"][0] if "pump" in self.manual else pump_auto
 
         # ตัดปั๊มเมื่อทำงานต่อเนื่องครบเวลาสูงสุด แล้วพัก (ใช้กับทุกกรณีรวมคำสั่งผู้ใช้)
+        cut = False
         if self.pump and self.pump_since is not None and now - self.pump_since >= cfg["max_run_minutes"] * 60:
+            cut = True
             self.locked_until = now + cfg["rest_minutes"] * 60
             self.watering_until = 0.0
             self.manual.pop("pump", None)
             alerts.append(("pump_cutoff", f"ตัดปั๊ม: ทำงานครบ {cfg['max_run_minutes']:g} นาที พัก {cfg['rest_minutes']:g} นาที"))
-        if now < self.locked_until:
+        if cut or now < self.locked_until:  # cut: ต้องหยุดอย่างน้อยหนึ่งรอบแม้ตั้งพัก 0 นาที
             pump = False
 
         if self.estop:

@@ -12,7 +12,7 @@ export async function api(path, { method = 'GET', body } = {}) {
       ...(session.get() && { Authorization: `Bearer ${session.get().token}` }),
     },
     body: body && JSON.stringify(body),
-  });
+  }).catch(() => { throw new Error('ติดต่อเซิร์ฟเวอร์ไม่ได้'); });
   if (response.status === 401 && path !== '/login') {
     session.clear();
     location.reload();

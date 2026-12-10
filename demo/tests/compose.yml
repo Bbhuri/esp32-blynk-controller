@@ -1,0 +1,23 @@
+# บริการสำหรับทดสอบ แยกจาก demo ฐานข้อมูลอยู่ในหน่วยความจำ หยุดแล้วข้อมูลทดสอบหายเอง
+name: greenhouse-test
+services:
+  mqtt:
+    image: eclipse-mosquitto:2
+    environment:
+      MQTT_USER: ${MQTT_USER}
+      MQTT_PASSWORD: ${MQTT_PASSWORD}
+    command: sh -c '{ [ -f /tmp/passwd ] || { mosquitto_passwd -c -b /tmp/passwd "$$MQTT_USER" "$$MQTT_PASSWORD" && chown mosquitto /tmp/passwd; }; } && exec mosquitto -c /mosquitto/config/mosquitto.conf'
+    volumes:
+      - ../mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+    ports:
+      - "127.0.0.1:1884:1883"
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: greenhouse
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: greenhouse
+    tmpfs:
+      - /var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:5434:5432"

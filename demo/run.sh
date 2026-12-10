@@ -17,8 +17,11 @@ EOF
 fi
 set -a; . ./.env; set +a
 
-docker compose up -d
-[ -d web/dist ] || (cd web && npm install && npm run build)
+if curl -s -o /dev/null http://127.0.0.1:8000; then
+  echo "มี demo รันอยู่แล้วที่ http://localhost:8000"; exit 1
+fi
+docker compose up -d --wait
+(cd web && { [ -d node_modules ] || npm install; } && npm run build)
 
 (cd simulator && exec ../.venv/bin/python device_sim.py) &
 SIM=$!

@@ -20,6 +20,7 @@ TELEMETRY_S = 5     # demo บันทึกทุก 5 วินาที (ข
 controller = Controller()
 weather = {"temp": 32.0, "hum": 55.0, "sensor_fail": False}
 seen_commands = deque(maxlen=200)
+server = {"online": False}                            # เซิร์ฟเวอร์พร้อมรับข้อมูลไหม
 outbox = deque(maxlen=int(30 * 60 / TELEMETRY_S) * 3)  # เก็บได้ 30 นาทีตอนเน็ตหลุด
 
 
@@ -67,6 +68,8 @@ def on_message(client, userdata, message):
         elif topic == "config":
             controller.config.update(data)
             tick(client)
+        elif topic == "server":
+            server["online"] = bool(data.get("online"))
         elif topic == "sim":
             weather.update({k: data[k] for k in weather if k in data})
             tick(client)
@@ -93,11 +96,11 @@ def tick(client):
     hum = sorted(r["hum"] for r in last_readings)[1] if ok else None
     now = time.time()
     for kind, message in controller.step(now, datetime.now().strftime("%Y-%m-%d %H:%M"), temp, hum, not ok):
-        publish(client, "alert", {"type": kind, "message": message, "time": now_iso()})
+        outbox.append(("alert", {"type": kind, "message": message, "time": now_iso()}))
     publish(client, "state", {
         "time": now_iso(), "temp": temp, "hum": hum, "sensors": last_readings,
         "fan": controller.fan, "pump": controller.pump, "estop": controller.estop,
-        "mode": controller.mode(now), "locked_seconds": max(0, int(controller.locked_until - now)),
+        "mode": controller.mode(now), "manual": list(controller.manual), "locked_seconds": max(0, int(controller.locked_until - now)),
         "sim": weather,
     }, retain=True)
 
@@ -105,8 +108,10 @@ def tick(client):
 def main():
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="cabinet-gh1")
     client.username_pw_set(os.environ["MQTT_USER"], os.environ["MQTT_PASSWORD"])
-    client.on_connect = lambda c, *_: [c.subscribe(BASE + t, qos=1) for t in ("command", "config", "sim")]
+    client.on_connect = lambda c, *_: [c.subscribe(BASE + t, qos=1) for t in ("command", "config", "sim", "server")]
+    client.on_disconnect = lambda *_: server.update(online=False)
     client.on_message = on_message
+    client.reconnect_delay_set(1, 5)
     client.connect_async(os.environ.get("MQTT_HOST", "127.0.0.1"), int(os.environ.get("MQTT_PORT", 1883)))
     client.loop_start()
 
@@ -117,10 +122,10 @@ def main():
             last_sent = time.time()
             for r in last_readings:
                 seq += 1
-                outbox.append({"addr": r["addr"], "temp": r["temp"], "hum": r["hum"], "read_at": now_iso(), "seq": seq})
-        while outbox and client.is_connected():
-            item = outbox.popleft()
-            publish(client, "telemetry", item)
+                outbox.append(("telemetry", {"addr": r["addr"], "temp": r["temp"], "hum": r["hum"], "read_at": now_iso(), "seq": seq}))
+        # ส่งเมื่อเซิร์ฟเวอร์พร้อมเท่านั้น ไม่อย่างนั้น broker รับแล้วทิ้ง
+        while outbox and server["online"] and client.is_connected():
+            publish(client, *outbox.popleft())
         time.sleep(TICK_S)
 
 
