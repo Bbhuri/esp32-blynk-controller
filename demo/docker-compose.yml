@@ -1,0 +1,26 @@
+# บริการของชุด demo: MQTT broker และฐานข้อมูล (ค่าลับอ่านจาก demo/.env ที่ run.sh สร้างให้)
+name: greenhouse-demo
+services:
+  mqtt:
+    image: eclipse-mosquitto:2
+    environment:
+      MQTT_USER: ${MQTT_USER}
+      MQTT_PASSWORD: ${MQTT_PASSWORD}
+    # สร้างไฟล์รหัสผ่านตอนเริ่ม แล้วรัน broker (ไม่รับผู้ใช้นิรนาม)
+    command: sh -c 'mosquitto_passwd -c -b /tmp/passwd "$$MQTT_USER" "$$MQTT_PASSWORD" && chown mosquitto /tmp/passwd && exec mosquitto -c /mosquitto/config/mosquitto.conf'
+    volumes:
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+    ports:
+      - "127.0.0.1:1883:1883"   # เปิดเฉพาะเครื่องนี้
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: greenhouse
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: greenhouse
+    volumes:
+      - dbdata:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:5433:5432"   # ใช้ 5433 ไม่ชนกับ PostgreSQL ที่มีอยู่ในเครื่อง
+volumes:
+  dbdata:

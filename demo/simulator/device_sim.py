@@ -1,0 +1,128 @@
+"""ตัวจำลองตู้ควบคุม: ทำตัวเหมือน ESP32 คุยผ่าน MQTT (ใช้ demo โดยไม่ต้องมีบอร์ดจริง)
+
+หัวข้อ: gl/gh1/{telemetry,state,ack,alert} ส่งออก, gl/gh1/{command,config,sim} รับเข้า
+"""
+import json
+import os
+import random
+import time
+from collections import deque
+from datetime import datetime
+
+import paho.mqtt.client as mqtt
+
+from control_logic import Controller
+
+BASE = "gl/gh1/"
+TICK_S = 2          # demo ตรวจทุก 2 วินาที (ของจริงในเอกสาร 10 วินาที)
+TELEMETRY_S = 5     # demo บันทึกทุก 5 วินาที (ของจริง 60 วินาที)
+
+controller = Controller()
+weather = {"temp": 32.0, "hum": 55.0, "sensor_fail": False}
+seen_commands = deque(maxlen=200)
+outbox = deque(maxlen=int(30 * 60 / TELEMETRY_S) * 3)  # เก็บได้ 30 นาทีตอนเน็ตหลุด
+
+
+def now_iso(ts=None):
+    return datetime.fromtimestamp(ts or time.time()).astimezone().isoformat(timespec="seconds")
+
+
+def publish(client, topic, payload, retain=False):
+    client.publish(BASE + topic, json.dumps(payload, ensure_ascii=False), qos=1, retain=retain)
+
+
+def handle_command(client, cmd):
+    def ack(status, reason=""):
+        publish(client, "ack", {"command_id": cmd.get("command_id"), "status": status, "reason": reason})
+
+    if cmd.get("command_id") in seen_commands:
+        return ack("failed", "รหัสคำสั่งซ้ำ")
+    seen_commands.append(cmd.get("command_id"))
+    if time.time() > cmd.get("expires_at", 0):
+        return ack("failed", "คำสั่งหมดอายุ")
+    actuator, action = cmd.get("actuator"), cmd.get("action")
+    if actuator == "estop":
+        controller.set_estop(action == "on")
+    elif actuator in ("fan", "pump"):
+        if controller.estop:
+            return ack("failed", "อยู่ในโหมดหยุดฉุกเฉิน")
+        if actuator == "pump" and action == "on" and time.time() < controller.locked_until:
+            return ack("failed", "ปั๊มอยู่ในช่วงพัก")
+        if action == "auto":
+            controller.manual.pop(actuator, None)
+        else:
+            controller.set_manual(actuator, action == "on", time.time() + float(cmd.get("duration_s", 300)))
+    else:
+        return ack("failed", "ไม่รู้จักอุปกรณ์")
+    tick(client)
+    ack("done")
+
+
+def on_message(client, userdata, message):
+    try:
+        data = json.loads(message.payload)
+        topic = message.topic.removeprefix(BASE)
+        if topic == "command":
+            handle_command(client, data)
+        elif topic == "config":
+            controller.config.update(data)
+            tick(client)
+        elif topic == "sim":
+            weather.update({k: data[k] for k in weather if k in data})
+            tick(client)
+    except (ValueError, TypeError, KeyError) as error:
+        print("ข้อความไม่ถูกต้อง:", error)
+
+
+def readings():
+    if weather["sensor_fail"]:
+        return []
+    return [{"addr": a,
+             "temp": round(weather["temp"] + random.uniform(-0.3, 0.3), 1),
+             "hum": round(min(100, max(0, weather["hum"] + random.uniform(-1, 1))), 1)} for a in (1, 2, 3)]
+
+
+last_readings = []
+
+
+def tick(client):
+    global last_readings
+    last_readings = readings()
+    ok = bool(last_readings)
+    temp = sorted(r["temp"] for r in last_readings)[1] if ok else None  # median ของ 3 ตัว
+    hum = sorted(r["hum"] for r in last_readings)[1] if ok else None
+    now = time.time()
+    for kind, message in controller.step(now, datetime.now().strftime("%Y-%m-%d %H:%M"), temp, hum, not ok):
+        publish(client, "alert", {"type": kind, "message": message, "time": now_iso()})
+    publish(client, "state", {
+        "time": now_iso(), "temp": temp, "hum": hum, "sensors": last_readings,
+        "fan": controller.fan, "pump": controller.pump, "estop": controller.estop,
+        "mode": controller.mode(now), "locked_seconds": max(0, int(controller.locked_until - now)),
+        "sim": weather,
+    }, retain=True)
+
+
+def main():
+    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="cabinet-gh1")
+    client.username_pw_set(os.environ["MQTT_USER"], os.environ["MQTT_PASSWORD"])
+    client.on_connect = lambda c, *_: [c.subscribe(BASE + t, qos=1) for t in ("command", "config", "sim")]
+    client.on_message = on_message
+    client.connect_async(os.environ.get("MQTT_HOST", "127.0.0.1"), int(os.environ.get("MQTT_PORT", 1883)))
+    client.loop_start()
+
+    seq, last_sent = int(time.time()), 0.0
+    while True:
+        tick(client)
+        if time.time() - last_sent >= TELEMETRY_S:
+            last_sent = time.time()
+            for r in last_readings:
+                seq += 1
+                outbox.append({"addr": r["addr"], "temp": r["temp"], "hum": r["hum"], "read_at": now_iso(), "seq": seq})
+        while outbox and client.is_connected():
+            item = outbox.popleft()
+            publish(client, "telemetry", item)
+        time.sleep(TICK_S)
+
+
+if __name__ == "__main__":
+    main()

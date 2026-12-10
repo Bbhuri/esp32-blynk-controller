@@ -1,0 +1,43 @@
+-- ตารางตาม ER Diagram ในบทที่ 3
+CREATE TABLE IF NOT EXISTS users (
+  id serial PRIMARY KEY,
+  name text UNIQUE NOT NULL,
+  password_hash text NOT NULL,
+  role text NOT NULL CHECK (role IN ('admin','keeper'))
+);
+CREATE TABLE IF NOT EXISTS greenhouses (id serial PRIMARY KEY, name text NOT NULL, location text, crop_name text);
+CREATE TABLE IF NOT EXISTS sensors (
+  id serial PRIMARY KEY, greenhouse_id int REFERENCES greenhouses, address int UNIQUE, type text, position text
+);
+CREATE TABLE IF NOT EXISTS actuators (id text PRIMARY KEY, greenhouse_id int REFERENCES greenhouses, type text);
+CREATE TABLE IF NOT EXISTS readings (
+  id bigserial PRIMARY KEY, sensor_id int REFERENCES sensors,
+  temperature real, humidity real,
+  read_at timestamptz NOT NULL, received_at timestamptz NOT NULL DEFAULT now(), seq_no bigint,
+  UNIQUE (sensor_id, seq_no)            -- คัดข้อมูลซ้ำตอนส่งย้อนหลัง
+);
+CREATE INDEX IF NOT EXISTS readings_time ON readings (read_at);
+CREATE TABLE IF NOT EXISTS control_rules (
+  id serial PRIMARY KEY, config jsonb NOT NULL, user_id int REFERENCES users, created_at timestamptz DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS commands (
+  id uuid PRIMARY KEY, user_id int REFERENCES users, actuator_id text REFERENCES actuators,
+  action text NOT NULL, duration_s int, expires_at timestamptz NOT NULL,
+  status text NOT NULL DEFAULT 'pending', reason text, created_at timestamptz DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS command_events (
+  id serial PRIMARY KEY, command_id uuid REFERENCES commands, status text, detail text, created_at timestamptz DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS alerts (
+  id serial PRIMARY KEY, greenhouse_id int REFERENCES greenhouses, type text, message text,
+  created_at timestamptz DEFAULT now(), ack_by int REFERENCES users, ack_at timestamptz
+);
+CREATE TABLE IF NOT EXISTS audit_logs (
+  id serial PRIMARY KEY, user_id int REFERENCES users, action text, target text, created_at timestamptz DEFAULT now()
+);
+INSERT INTO greenhouses (id, name, location, crop_name) VALUES (1, 'โรงเรือน 1', 'พื้นที่สาธิต', 'ผักใบเขียว')
+  ON CONFLICT DO NOTHING;
+INSERT INTO sensors (id, greenhouse_id, address, type, position)
+  SELECT n, 1, n, 'XY-MD02', 'จุดที่ ' || n FROM generate_series(1,3) n ON CONFLICT DO NOTHING;
+INSERT INTO actuators (id, greenhouse_id, type) VALUES ('fan',1,'พัดลม'), ('pump',1,'ปั๊มน้ำ'), ('estop',1,'หยุดฉุกเฉิน')
+  ON CONFLICT DO NOTHING;

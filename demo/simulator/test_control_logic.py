@@ -1,0 +1,60 @@
+"""รัน: demo/.venv/bin/python -m unittest discover demo/simulator"""
+import unittest
+
+from control_logic import Controller
+
+DAY = "2026-12-11 "
+
+
+class ControlLogicTest(unittest.TestCase):
+    def test_fan_hysteresis(self):
+        c = Controller()
+        c.step(0, DAY + "10:00", 37, 50, False)
+        self.assertTrue(c.fan)
+        c.step(10, DAY + "10:00", 34, 50, False)
+        self.assertTrue(c.fan)
+        c.step(20, DAY + "10:00", 32, 50, False)
+        self.assertFalse(c.fan)
+
+    def test_scheduled_watering_even_when_sensors_lost(self):
+        c = Controller()
+        c.step(0, DAY + "07:00", None, None, True)
+        self.assertTrue(c.pump)
+        self.assertFalse(c.fan)
+        c.step(301, DAY + "07:05", None, None, True)
+        self.assertFalse(c.pump)
+
+    def test_pump_cut_after_max_run_then_rest_60_minutes(self):
+        c = Controller()
+        c.step(0, DAY + "10:00", 30, 20, False)
+        self.assertTrue(c.pump)
+        alerts = c.step(600, DAY + "10:10", 30, 20, False)
+        self.assertFalse(c.pump)
+        self.assertEqual(alerts[0][0], "pump_cutoff")
+        c.step(600 + 3599, DAY + "11:09", 30, 20, False)
+        self.assertFalse(c.pump)
+        c.step(600 + 3600, DAY + "11:10", 30, 20, False)
+        self.assertTrue(c.pump)
+
+    def test_manual_command_expires_and_cannot_beat_lock(self):
+        c = Controller()
+        c.set_manual("pump", True, 100)
+        c.step(0, DAY + "10:00", 30, 50, False)
+        self.assertTrue(c.pump)
+        c.step(100, DAY + "10:01", 30, 50, False)
+        self.assertFalse(c.pump)
+        c.locked_until = 1000
+        c.set_manual("pump", True, 900)
+        c.step(200, DAY + "10:03", 30, 50, False)
+        self.assertFalse(c.pump)
+
+    def test_emergency_stop_turns_everything_off(self):
+        c = Controller()
+        c.step(0, DAY + "10:00", 40, 20, False)
+        c.set_estop(True)
+        c.step(10, DAY + "10:00", 40, 20, False)
+        self.assertEqual((c.fan, c.pump), (False, False))
+
+
+if __name__ == "__main__":
+    unittest.main()

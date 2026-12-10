@@ -3,3 +3,14 @@
 # สำเนาเฟิร์มแวร์เดิมมีรหัส Wi-Fi และ token ของระบบเก่า ห้าม push ขึ้นที่สาธารณะ
 firmware_backup.bin
 *.jpg
+
+# เอกสารรายงาน ไม่เก็บใน git ของโค้ด
+*.docx
+
+# ชุด demo
+demo/.env
+demo/.venv/
+node_modules/
+demo/web/dist/
+__pycache__/
+.DS_Store
