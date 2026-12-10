@@ -83,7 +83,7 @@ function Login({ onLogin }) {
 function Shell({ user, onLogout }) {
   const [page, setPage] = useState('home');
   const mobile = useMediaQuery('(max-width: 47.99em)');
-  const [data, , failed] = usePoll('/state', 2000);
+  const [data, , failed, patch] = usePoll('/state', 2000);
   const live = data && { ...data, online: !failed && data.online };
   const pages = PAGES.filter((p) => !p.role || p.role === user.role);
   const current = pages.find((p) => p.id === page);
@@ -152,7 +152,7 @@ function Shell({ user, onLogout }) {
               ค่าที่เห็นเป็นค่าล่าสุดก่อนขาดการติดต่อ ระบบจะเชื่อมต่อใหม่ให้เอง
             </Alert>
           )}
-          {page === 'home' && <Dashboard live={live} role={user.role} />}
+          {page === 'home' && <Dashboard live={live} role={user.role} onState={(state) => patch((d) => d && { ...d, state })} />}
           {page === 'settings' && <Settings role={user.role} />}
           {page === 'history' && <History role={user.role} />}
           {page === 'users' && <Users />}

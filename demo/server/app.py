@@ -4,6 +4,7 @@ import io
 import json
 import os
 import re
+import threading
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -27,6 +28,7 @@ SECRET = os.environ["JWT_SECRET"]
 ACK_TIMEOUT_S = 10
 
 state = {"data": None, "received": 0.0}
+waiting = {}  # command_id -> Event ของคำขอที่รอผลจากตู้อยู่
 bus = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="backend")
 
 
@@ -97,6 +99,8 @@ def on_message(client, userdata, message):
             if row:
                 query("INSERT INTO command_events (command_id, status, detail) VALUES (%s,%s,%s)",
                       (row["id"], data["status"], data.get("reason", "")))
+                if event := waiting.get(str(row["id"])):
+                    event.set()
         elif topic == "alert":
             query("INSERT INTO alerts (greenhouse_id, type, message, created_at) VALUES (1,%s,%s,%s)",
                   (data["type"], data["message"], data["time"]))
@@ -207,9 +211,18 @@ def send_command(body: Command, user=Depends(keeper)):
     query("INSERT INTO commands (id, user_id, actuator_id, action, duration_s, expires_at) VALUES (%s,%s,%s,%s,%s,to_timestamp(%s))",
           (command_id, user["id"], body.actuator, body.action, body.duration_s, expires))
     audit(user["id"], "สั่งงาน", f"{body.actuator} {body.action}")
-    bus.publish(BASE + "command", json.dumps({"command_id": str(command_id), "actuator": body.actuator,
-                "action": body.action, "duration_s": body.duration_s, "expires_at": expires}), qos=1)
-    return {"command_id": str(command_id)}
+    # รอผลจากตู้แล้วตอบกลับในคำขอเดียว หน้าเว็บจึงไม่ต้องวนถามเอง
+    answered = waiting[str(command_id)] = threading.Event()
+    try:
+        bus.publish(BASE + "command", json.dumps({"command_id": str(command_id), "actuator": body.actuator,
+                    "action": body.action, "duration_s": body.duration_s, "expires_at": expires}), qos=1)
+        answered.wait(ACK_TIMEOUT_S)
+    finally:
+        waiting.pop(str(command_id), None)
+    query("UPDATE commands SET status='failed', reason='ไม่ได้รับการตอบรับ' WHERE id=%s AND status='pending'", (command_id,))
+    row = query("SELECT status, reason FROM commands WHERE id=%s", (command_id,), one=True)
+    # ตู้ส่งสถานะใหม่ก่อนตอบรับ ค่านี้จึงเป็นค่าหลังทำคำสั่งแล้ว
+    return {"command_id": str(command_id), "status": row["status"], "reason": row["reason"], "state": state["data"]}
 
 
 @app.get("/api/commands")

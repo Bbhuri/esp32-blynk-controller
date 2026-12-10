@@ -15,16 +15,22 @@ export function usePoll(path, ms = 3000) {
   const [data, setData] = useState(null);
   const [tick, setTick] = useState(0);
   const [failed, setFailed] = useState(false);
+  const version = useRef(0);
   useEffect(() => {
     let alive = true;
-    const load = () => api(path)
-      .then((d) => { if (alive) { setData(d); setFailed(false); } })
-      .catch(() => alive && setFailed(true));
+    const load = () => {
+      const asked = version.current;
+      return api(path)
+        // ทิ้งคำตอบที่ถามไว้ก่อน patch ไม่ให้ค่าเก่ามาทับ
+        .then((d) => { if (alive && asked === version.current) { setData(d); setFailed(false); } })
+        .catch(() => alive && setFailed(true));
+    };
     load();
     const timer = setInterval(load, ms);
     return () => { alive = false; clearInterval(timer); };
   }, [path, ms, tick]);
-  return [data, () => setTick((n) => n + 1), failed];
+  const patch = (change) => { version.current += 1; setData(change); };
+  return [data, () => setTick((n) => n + 1), failed, patch];
 }
 
 export const ACTION = { on: 'เปิด', off: 'ปิด', auto: 'อัตโนมัติ' };
@@ -46,7 +52,7 @@ function Tile({ icon: Icon, color, label, value, note }) {
 }
 
 /** สั่งพัดลมและปั๊ม ปุ่มที่ทึบคือโหมดที่ใช้อยู่ตอนนี้ */
-function Controls({ s, online }) {
+function Controls({ s, online, onState }) {
   const [busy, setBusy] = useState(null);
   const [confirm, setConfirm] = useState(false);
 
@@ -60,15 +66,10 @@ function Controls({ s, online }) {
     notifications.hide(id);
     notifications.show({ id, loading: true, autoClose: false, title: 'กำลังส่งคำสั่ง', message: name });
     try {
-      const { command_id: commandId } = await api('/commands', { method: 'POST', body: { actuator, action, duration_s: 300 } });
-      for (let attempt = 0; attempt < 12; attempt += 1) {
-        await new Promise((resolve) => setTimeout(resolve, 1000));
-        const row = (await api('/commands')).find((c) => c.id === commandId);
-        if (row && row.status !== 'pending') {
-          return finish(row.status === 'done', row.status === 'done' ? name : `${name}: ${row.reason}`);
-        }
-      }
-      return finish(false, `${name}: ไม่ได้รับการตอบรับ`);
+      // เซิร์ฟเวอร์รอตู้ตอบก่อน แล้วส่งผลกับสถานะใหม่กลับมาในคำขอเดียว
+      const result = await api('/commands', { method: 'POST', body: { actuator, action, duration_s: 300 } });
+      if (result.state) onState(result.state);
+      return finish(result.status === 'done', result.status === 'done' ? name : `${name}: ${result.reason}`);
     } catch (error) {
       return finish(false, error.message);
     } finally {
@@ -219,7 +220,7 @@ function Readings() {
   );
 }
 
-export function Dashboard({ live, role }) {
+export function Dashboard({ live, role, onState }) {
   const s = live?.state;
   if (!s) {
     return (
@@ -247,7 +248,7 @@ export function Dashboard({ live, role }) {
           value={s.pump ? 'เปิด' : 'ปิด'}
           note={s.locked_seconds > 0 ? `พักอีก ${Math.ceil(s.locked_seconds / 60)} นาที` : modeOf('pump')} />
       </SimpleGrid>
-      {role === 'keeper' && <Controls s={s} online={live.online} />}
+      {role === 'keeper' && <Controls s={s} online={live.online} onState={onState} />}
       {role === 'keeper' && s.sim && <Simulator sim={s.sim} />}
       <Readings />
     </>

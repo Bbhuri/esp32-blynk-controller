@@ -94,6 +94,11 @@ def run():
         status, data = call("/commands", "POST", {"actuator": actuator, "action": action}, keeper)
         if status != 200:
             return status, data
+        if data["status"] == "pending":
+            check(f"{actuator} {action}: ตอบกลับพร้อมผลคำสั่ง", False, data)
+        elif data["status"] == "done" and actuator != "estop":
+            if (actuator in data["state"]["manual"]) != (action != "auto"):
+                check(f"{actuator} {action}: สถานะที่ตอบกลับเป็นค่าหลังทำคำสั่ง", False, data["state"])
         row = {}
 
         def answered():
