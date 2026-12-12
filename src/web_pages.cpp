@@ -63,7 +63,16 @@ button{margin-top:12px;width:100%;padding:12px;font-size:1rem;border:0;border-ra
 <label>ชื่อ Wi-Fi (SSID)</label><input name="ssid" required maxlength="32">
 <label>รหัสผ่าน</label><input name="pass" type="password" maxlength="64">
 <button type="submit">บันทึกและรีสตาร์ท</button></form>
+<form class="card" method="POST" action="/mqtt">
+<b>เชื่อมต่อเซิร์ฟเวอร์ (MQTT broker)</b>
+<small>ปล่อยที่อยู่ว่างเพื่อปิดการเชื่อมต่อ ตู้ยังควบคุมเองได้ตามปกติ</small>
+<label>ที่อยู่เซิร์ฟเวอร์ (IP หรือชื่อ)</label><input name="host" id="mh" maxlength="64" placeholder="192.168.1.10">
+<label>พอร์ต</label><input name="port" id="mp" type="number" min="1" max="65535" value="1883">
+<label>ชื่อผู้ใช้</label><input name="user" id="mu" maxlength="32">
+<label>รหัสผ่าน (เว้นว่าง = ใช้ค่าเดิม)</label><input name="pass" type="password" maxlength="64">
+<button type="submit">บันทึกและรีสตาร์ท</button></form>
 <p><a href="/">กลับหน้าหลัก</a></p>
+<script>fetch('/api/mqtt').then(r=>r.json()).then(r=>{mh.value=r.host;mp.value=r.port;mu.value=r.user;}).catch(()=>{});</script>
 </body></html>)HTML";
 
 }  // namespace web_pages

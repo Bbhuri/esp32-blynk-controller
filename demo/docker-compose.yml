@@ -11,7 +11,7 @@ services:
     volumes:
       - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
     ports:
-      - "127.0.0.1:1883:1883"   # เปิดเฉพาะเครื่องนี้
+      - "${MQTT_BIND:-127.0.0.1}:1883:1883"   # ค่าเริ่มต้นเปิดเฉพาะเครื่องนี้ ถ้าจะให้ตู้จริงในเครือข่ายต่อได้ ตั้ง MQTT_BIND=0.0.0.0 (ไม่มี TLS ใช้ในเครือข่ายที่ไว้ใจได้เท่านั้น)
   db:
     image: postgres:16-alpine
     environment:

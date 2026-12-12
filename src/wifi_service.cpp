@@ -12,7 +12,7 @@ namespace {
 String ssid_;
 String password_;
 bool setupApActive_ = false;
-uint32_t startedAtMs_ = 0;
+uint32_t downSinceMs_ = 0;  // เวลาที่เริ่มไม่มีเครือข่าย (นับใหม่ทุกครั้งที่หลุด ไม่ใช่นับจากบูต)
 uint32_t lastRetryMs_ = 0;
 
 void loadCredentials() {
@@ -33,7 +33,8 @@ void connectToStation() {
 
 void begin() {
   loadCredentials();
-  startedAtMs_ = millis();
+  downSinceMs_ = millis();
+  lastRetryMs_ = millis();  // ไม่ retry ซ้ำทันทีหลัง begin() เพราะเพิ่งสั่งต่อไป
   if (ssid_.length() == 0) {
     startSetupAp();  // ยังไม่เคยตั้ง Wi-Fi -> เปิด Wi-Fi ตั้งค่าเลย
   } else {
@@ -46,7 +47,9 @@ void update() {
   bool connected = isConnected();
 
   // ต่อไม่ได้นานเกินกำหนด -> เปิด Wi-Fi ตั้งค่า (ยังพยายามต่อของเดิมต่อไป)
-  if (!connected && !setupApActive_ && now - startedAtMs_ > config::kWifiGiveUpMs) startSetupAp();
+  // นับจากตอนที่หลุดจริง ไม่งั้นเน็ตหลุดแวบเดียวหลังเปิดเครื่องนานๆ จะเปิด AP ทันที
+  if (connected) downSinceMs_ = now;
+  if (!connected && !setupApActive_ && now - downSinceMs_ > config::kWifiGiveUpMs) startSetupAp();
 
   // ต่อ Wi-Fi ของที่ตู้ได้แล้ว -> ปิด Wi-Fi ตั้งค่า
   if (connected && setupApActive_ && ssid_.length() > 0) {
@@ -60,6 +63,7 @@ void update() {
     lastRetryMs_ = now;
     WiFi.reconnect();
   }
+  // หมายเหตุ: ตอน AP ตั้งค่าเปิดอยู่ การสแกนหา Wi-Fi ของ STA อาจทำให้ AP เปลี่ยนช่องสัญญาณ ผู้ใช้ที่เปิดหน้าตั้งค่าอยู่จะหลุดสั้นๆ
 }
 
 bool isConnected() { return WiFi.status() == WL_CONNECTED; }

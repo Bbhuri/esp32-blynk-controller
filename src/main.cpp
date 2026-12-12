@@ -13,6 +13,7 @@
 #include "controller.h"
 #include "lcd_display.h"
 #include "menu.h"
+#include "mqtt_link.h"
 #include "relays.h"
 #include "sensors.h"
 #include "settings.h"
@@ -36,6 +37,7 @@ void setup() {
 
   wifi_service::begin();  // ไม่รอ ไม่บล็อก
   time_sync::begin();     // ขอเวลา NTP เมื่อ Wi-Fi ต่อได้
+  mqtt_link::begin();     // ต่อ broker เมื่อมีเครือข่าย (ถ้าตั้งที่อยู่ไว้)
   web_server::begin();
   menu::begin();
 

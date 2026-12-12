@@ -4,6 +4,7 @@
 #include <esp_timer.h>
 
 #include "cabinet.h"
+#include "mqtt_link.h"
 #include "config.h"
 #include "relays.h"
 #include "sensors.h"
@@ -14,14 +15,6 @@ namespace controller {
 
 namespace {
 
-// ยังไม่มี MQTT (ขั้นถัดไป): ข้อความขาออกถูกทิ้ง ตัวตู้ควบคุมเองได้ครบตามกฎ
-class OfflineTransport : public gl::Transport {
- public:
-  bool connected() override { return false; }
-  void publish(const char*, const std::string&, bool) override {}
-};
-
-OfflineTransport transport_;
 gl::Cabinet* cabinet_ = nullptr;
 uint32_t lastPollMs_ = 0;
 bool hasPolled_ = false;
@@ -58,7 +51,7 @@ void begin() {
   gl::Timing timing;
   timing.telemetryMs = 60000;
   timing.outboxMax = 120;
-  cabinet_ = new gl::Cabinet(&transport_, timing);
+  cabinet_ = new gl::Cabinet(mqtt_link::transport(), timing);
   cabinet_->control().setConfig(settings::config());
 
   settings::Runtime saved = settings::loadRuntime();
@@ -68,7 +61,25 @@ void begin() {
   savedResting_ = saved.resting;
 }
 
+// รับข้อความจากเซิร์ฟเวอร์ (คำสั่ง ค่าตั้ง สถานะเซิร์ฟเวอร์) ทุกรอบของลูปหลัก ไม่ต้องรอรอบอ่านเซนเซอร์
+void handleMessages() {
+  uint64_t t = nowMs();
+  int64_t epoch = time_sync::epochSec();
+  if (mqtt_link::takeDisconnect()) cabinet_->onMessage("server", "{\"online\":false}", t, epoch, time_sync::kTzOffsetMin);
+  std::string topic, payload;
+  bool any = false;
+  while (mqtt_link::takeMessage(topic, payload)) {
+    cabinet_->onMessage(topic, payload, t, epoch, time_sync::kTzOffsetMin);
+    any = true;
+  }
+  if (any) {
+    applyOutputs();
+    persistChanges(t);
+  }
+}
+
 void update() {
+  handleMessages();
   uint32_t now = millis();
   if (hasPolled_ && now - lastPollMs_ < config::kSensorPollIntervalMs) return;
   hasPolled_ = true;

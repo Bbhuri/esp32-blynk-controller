@@ -6,6 +6,7 @@
 #include "relays.h"
 #include "sensors.h"
 #include "controller.h"
+#include "mqtt_link.h"
 #include "settings.h"
 #include "web_pages.h"
 #include "wifi_service.h"
@@ -69,6 +70,29 @@ void handleSaveSettings() {
   server_.send(303);
 }
 
+void handleMqttInfo() {  // ไม่ส่งรหัสผ่านกลับ
+  mqtt_link::Broker b = mqtt_link::loadBroker();
+  String json = "{\"host\":\"" + b.host + "\",\"port\":" + String(b.port) + ",\"user\":\"" + b.user + "\"}";
+  server_.send(200, "application/json", json);
+}
+
+void handleSaveMqtt() {
+  mqtt_link::Broker current = mqtt_link::loadBroker();
+  mqtt_link::Broker b;
+  b.host = server_.arg("host");
+  b.host.trim();
+  b.port = (uint16_t)server_.arg("port").toInt();
+  b.user = server_.arg("user");
+  b.password = server_.arg("pass").length() ? server_.arg("pass") : current.password;
+  if (!mqtt_link::saveBroker(b)) {
+    server_.send(400, "text/plain; charset=utf-8", "ที่อยู่ พอร์ต หรือชื่อผู้ใช้ไม่ถูกต้อง");
+    return;
+  }
+  server_.send(200, "text/plain; charset=utf-8", "บันทึกแล้ว กำลังรีสตาร์ท...");
+  delay(800);
+  ESP.restart();
+}
+
 void handleWifiPage() { server_.send_P(200, "text/html; charset=utf-8", web_pages::kWifiPage); }
 
 void handleSaveWifi() {
@@ -89,6 +113,8 @@ void begin() {
   server_.on("/save", HTTP_POST, handleSaveSettings);
   server_.on("/wifi", HTTP_GET, handleWifiPage);
   server_.on("/wifi", HTTP_POST, handleSaveWifi);
+  server_.on("/api/mqtt", HTTP_GET, handleMqttInfo);
+  server_.on("/mqtt", HTTP_POST, handleSaveMqtt);
   server_.begin();
 }
 
