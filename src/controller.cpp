@@ -112,6 +112,25 @@ bool applyThresholds(const Settings& candidate) {
   return true;
 }
 
+const gl::Config& currentConfig() { return cabinet_->control().config(); }
+
+bool applyConfig(const gl::Config& candidate) {
+  if (!cabinet_->setLocalConfig(candidate, time_sync::epochSec())) return false;
+  persistChanges(nowMs());
+  return true;
+}
+
+const char* modeText() {
+  const gl::Control& c = cabinet_->control();
+  if (c.estop()) return "E-STOP";
+  if (c.resting(nowMs())) return "Rest";
+  if (c.hasManual(gl::kFan) || c.hasManual(gl::kPump)) return "Manual";
+  return "Auto";
+}
+uint32_t restSeconds() { return cabinet_->control().lockedSeconds(nowMs()); }
+bool sensorsLost() { return cabinet_->control().sensorsLost(); }
+bool serverOnline() { return cabinet_->serverOnline(); }
+
 void setEstop(bool on) {
   cabinet_->control().setEstop(on);
   // ตัดสินใจและสั่งรีเลย์ทันที ไม่รอรอบอ่านเซนเซอร์ถัดไป

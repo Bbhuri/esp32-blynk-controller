@@ -43,6 +43,8 @@ constexpr uint32_t kButtonDebounceMs = 30;
 constexpr uint32_t kButtonRepeatDelayMs = 500;
 constexpr uint32_t kButtonRepeatIntervalMs = 120;
 constexpr uint32_t kAddDeviceHoldMs = 3000;
+constexpr uint32_t kEstopHoldMs = 3000;       // กด Exit ค้าง 3 วินาที = เปิด/ยกเลิกหยุดฉุกเฉิน
+constexpr uint32_t kSaveHoldMs = 1500;        // กด Set ค้างในหน้าแก้ค่า = บันทึกทันที
 
 // ---------- เมนูหน้าตู้ ----------
 constexpr uint32_t kUiIdleTimeoutMs = 30000;

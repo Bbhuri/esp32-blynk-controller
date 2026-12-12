@@ -13,6 +13,16 @@ void update();  // เรียกใน loop() บ่อยๆ: ถึงรอ
 // ผู้ใช้แก้เกณฑ์จากหน้าตู้/เว็บในตู้ ผ่านการตรวจแล้วบันทึกและใช้ทันที คืน false ถ้าไม่ผ่าน
 bool applyThresholds(const Settings& candidate);
 
+// แก้ค่าตั้งเต็ม (เกณฑ์ เวลารดน้ำ เวลาปั๊ม) จากหน้าตู้ ผ่านการตรวจแล้วบันทึกและซิงก์ คืน false ถ้าไม่ผ่าน
+const gl::Config& currentConfig();
+bool applyConfig(const gl::Config& candidate);
+
+// สถานะสำหรับแสดงบนจอ
+const char* modeText();       // "Auto" / "Manual" / "Rest" / "E-STOP" (ภาษาอังกฤษ เพราะ LCD ไม่มีอักษรไทย)
+uint32_t restSeconds();       // เวลาพักปั๊มที่เหลือ
+bool sensorsLost();
+bool serverOnline();          // เซิร์ฟเวอร์ออนไลน์ผ่าน MQTT
+
 // ตั้งหรือยกเลิกหยุดฉุกเฉินจากหน้าตู้ (บันทึกให้รอดหลังไฟดับ)
 void setEstop(bool on);
 bool estopActive();

@@ -8,33 +8,40 @@
 #include "relays.h"
 #include "sensors.h"
 #include "controller.h"
+#include "mqtt_link.h"
 #include "settings.h"
+#include "time_sync.h"
 #include "wifi_service.h"
 
 namespace menu {
 
 namespace {
 
-enum class Screen { Main, Live, Edit };
+enum class Screen { Main, Live, Status, Edit };
 
-constexpr uint8_t kEditFieldCount = 4;
+// ช่องที่แก้ได้ทั้งหมด: เกณฑ์ 4 ค่า, เวลารดน้ำ/ปั๊ม 3 ค่า, เวลารดน้ำ 6 ช่อง (เลื่อนดูทีละ 4 บรรทัด)
+enum Field : uint8_t {
+  kFanOff, kFanOn, kPumpOn, kPumpOff, kWaterMin, kMaxRun, kRest,
+  kTime0, kTime1, kTime2, kTime3, kTime4, kTime5, kFieldCount
+};
 
 Screen screen_ = Screen::Main;
-uint8_t editField_ = 0;         // 0..3
-Settings editDraft_;            // สำเนาที่กำลังแก้ (ยังไม่บันทึก)
+uint8_t editField_ = 0;
+gl::Config draft_;                      // สำเนาที่กำลังแก้ (ยังไม่บันทึก)
+int16_t draftTimes_[gl::kMaxWaterTimes];  // นาทีของวัน หรือ -1 = ไม่ใช้ช่องนี้
 uint32_t lastActivityMs_ = 0;
 uint32_t lastDrawMs_ = 0;
 uint32_t invalidMessageUntilMs_ = 0;
-uint32_t setupApNoticeUntilMs_ = 0;
+uint32_t noticeUntilMs_ = 0;
+char noticeLine_[2][21];
 bool addDeviceHandled_ = false;
+bool exitHoldHandled_ = false;
+bool setHoldHandled_ = false;
 
-float* editFieldValue(uint8_t field) {
-  switch (field) {
-    case 0: return &editDraft_.fanOffTempC;
-    case 1: return &editDraft_.fanOnTempC;
-    case 2: return &editDraft_.pumpOnHumidityPct;
-    default: return &editDraft_.pumpOffHumidityPct;
-  }
+void notice(const char* l0, const char* l1, uint32_t now, uint32_t ms) {
+  snprintf(noticeLine_[0], sizeof(noticeLine_[0]), "%s", l0);
+  snprintf(noticeLine_[1], sizeof(noticeLine_[1]), "%s", l1);
+  noticeUntilMs_ = now + ms;
 }
 
 void showScreen(Screen next) {
@@ -43,31 +50,87 @@ void showScreen(Screen next) {
   lastDrawMs_ = 0;  // บังคับวาดใหม่ทันที
 }
 
-void drawSetupApNotice() {
-  char line[40];
-  lcd_display::printLine(0, "WiFi setup mode");
-  snprintf(line, sizeof(line), "SSID:%s", config::kSetupApSsid);
-  lcd_display::printLine(1, line);
-  snprintf(line, sizeof(line), "Pass:%s", config::kSetupApPassword);
-  lcd_display::printLine(2, line);
-  snprintf(line, sizeof(line), "%s/wifi", config::kSetupApAddress);
-  lcd_display::printLine(3, line);
+void loadDraft() {
+  draft_ = controller::currentConfig();
+  for (int i = 0; i < gl::kMaxWaterTimes; i++) draftTimes_[i] = i < draft_.waterCount ? draft_.waterTimes[i] : -1;
+}
+
+// รวมเวลารดน้ำที่เปิดใช้เข้า config (เรียงและตัดซ้ำให้เอง)
+gl::Config draftConfig() {
+  gl::Config c = draft_;
+  c.waterCount = 0;
+  for (int i = 0; i < gl::kMaxWaterTimes; i++)
+    if (draftTimes_[i] >= 0) c.waterTimes[c.waterCount++] = (uint16_t)draftTimes_[i];
+  gl::normalizeWaterTimes(c);
+  return c;
+}
+
+float* floatField(uint8_t f) {
+  switch (f) {
+    case kFanOff: return &draft_.fanOffTempC;
+    case kFanOn: return &draft_.fanOnTempC;
+    case kPumpOn: return &draft_.pumpOnHumidityPct;
+    case kPumpOff: return &draft_.pumpOffHumidityPct;
+    case kWaterMin: return &draft_.waterMinutes;
+    case kMaxRun: return &draft_.maxRunMinutes;
+    default: return &draft_.restMinutes;
+  }
+}
+
+void formatValue(uint8_t f, char* out, size_t size) {
+  if (f >= kTime0) {
+    int16_t m = draftTimes_[f - kTime0];
+    if (m < 0) snprintf(out, size, "--:--");
+    else snprintf(out, size, "%02d:%02d", m / 60, m % 60);
+  } else if (f >= kWaterMin) {
+    snprintf(out, size, "%.0f min", *floatField(f));
+  } else {
+    snprintf(out, size, "%.1f", *floatField(f));
+  }
+}
+
+void stepField(uint8_t f, int direction) {
+  if (f >= kTime0) {
+    int16_t& m = draftTimes_[f - kTime0];
+    if (m < 0) m = direction > 0 ? 6 * 60 : 23 * 60 + 45;  // จากปิด: เริ่มที่ 06:00 หรือ 23:45
+    else {
+      m += direction * 15;
+      if (m < 0 || m >= 1440) m = -1;                       // เลยช่วง = ปิดช่องนี้
+    }
+  } else if (f >= kWaterMin) {
+    *floatField(f) += direction * 1.0f;
+    if (*floatField(f) < 0) *floatField(f) = 0;
+  } else {
+    *floatField(f) += direction * config::kEditStep;
+  }
+}
+
+void drawNotice() {
+  lcd_display::printLine(0, noticeLine_[0]);
+  lcd_display::printLine(1, noticeLine_[1]);
+  lcd_display::printLine(2, "");
+  lcd_display::printLine(3, "");
 }
 
 void drawMain() {
-  const Settings& s = settings::current();
+  const gl::Config& s = controller::currentConfig();
   char line[40];
   snprintf(line, sizeof(line), "Set T: %.1f-%.1f \xDF" "C", s.fanOffTempC, s.fanOnTempC);
   lcd_display::printLine(0, line);
   snprintf(line, sizeof(line), "Set H: %.1f-%.1f %%", s.pumpOnHumidityPct, s.pumpOffHumidityPct);
   lcd_display::printLine(1, line);
+  if (controller::estopActive()) {
+    lcd_display::printLine(2, "!! EMERGENCY STOP !!");
+    lcd_display::printLine(3, "Hold Exit 3s: resume");
+    return;
+  }
   lcd_display::printLine(2, relays::pumpIsOn() ? "Pump Status: On" : "Pump Status: Off");
   lcd_display::printLine(3, relays::fanIsOn() ? "Fan Status : On" : "Fan Status : Off");
 }
 
 void drawLive() {
   char line[40];
-  if (isnan(sensors::temperatureC())) {
+  if (controller::sensorsLost() || isnan(sensors::temperatureC())) {
     snprintf(line, sizeof(line), "T: --   H: --");
   } else {
     snprintf(line, sizeof(line), "T:%.1f\xDF" "C  H:%.1f%%", sensors::temperatureC(), sensors::humidityPct());
@@ -83,30 +146,61 @@ void drawLive() {
   else lcd_display::printLine(3, "WiFi: connecting...");
 }
 
+// หน้าสถานะระบบ: โหมด เวลา เซิร์ฟเวอร์ เซนเซอร์
+void drawStatus() {
+  char line[40];
+  uint32_t rest = controller::restSeconds();
+  if (rest > 0) snprintf(line, sizeof(line), "Mode: %s %lum", controller::modeText(), (unsigned long)((rest + 59) / 60));
+  else snprintf(line, sizeof(line), "Mode: %s", controller::modeText());
+  lcd_display::printLine(0, line);
+
+  int64_t epoch = time_sync::epochSec();
+  if (epoch > 0) {
+    time_t local = (time_t)(epoch + time_sync::kTzOffsetMin * 60);
+    struct tm parts;
+    gmtime_r(&local, &parts);
+    snprintf(line, sizeof(line), "Time %02d:%02d %02d/%02d", parts.tm_hour, parts.tm_min, parts.tm_mday, parts.tm_mon + 1);
+  } else {
+    snprintf(line, sizeof(line), "Time: not synced");
+  }
+  lcd_display::printLine(1, line);
+
+  const char* link = !mqtt_link::isConfigured() ? "not set" : controller::serverOnline() ? "online" : mqtt_link::isConnected() ? "broker" : "offline";
+  snprintf(line, sizeof(line), "Server: %s", link);
+  lcd_display::printLine(2, line);
+  lcd_display::printLine(3, controller::sensorsLost() ? "Sensors: LOST" : "Sensors: ok");
+}
+
 void drawEdit() {
-  static const char* const kFieldNames[kEditFieldCount] = {"FanOff T <", "FanOn  T >", "PumpOn H <", "PumpOff H>"};
   if (millis() < invalidMessageUntilMs_) {
-    lcd_display::printLine(0, "Invalid range!");
+    lcd_display::printLine(0, "Invalid values!");
     lcd_display::printLine(1, "Off must be < On");
-    lcd_display::printLine(2, "");
-    lcd_display::printLine(3, "");
+    lcd_display::printLine(2, "Max 120 min, rest");
+    lcd_display::printLine(3, "0-720 min");
     return;
   }
-  char line[40];
-  for (uint8_t i = 0; i < kEditFieldCount; i++) {
-    snprintf(line, sizeof(line), "%c%-10s %6.1f", i == editField_ ? '>' : ' ', kFieldNames[i], *editFieldValue(i));
-    lcd_display::printLine(i, line);
+  static const char* const kNames[kFieldCount] = {"FanOff T <", "FanOn  T >", "PumpOn H <", "PumpOff H>", "Water dur",
+                                                  "MaxRun",     "Rest",       "Water 1",    "Water 2",    "Water 3",
+                                                  "Water 4",    "Water 5",    "Water 6"};
+  uint8_t top = editField_ < 3 ? 0 : editField_ - 3;  // เลื่อนหน้าต่าง 4 บรรทัดตามเคอร์เซอร์
+  char value[16], line[40];
+  for (uint8_t row = 0; row < 4; row++) {
+    uint8_t f = top + row;
+    formatValue(f, value, sizeof(value));
+    snprintf(line, sizeof(line), "%c%-10s %8s", f == editField_ ? '>' : ' ', kNames[f], value);
+    lcd_display::printLine(row, line);
   }
 }
 
 void draw() {
-  if (millis() < setupApNoticeUntilMs_) {
-    drawSetupApNotice();
+  if (millis() < noticeUntilMs_) {
+    drawNotice();
     return;
   }
   switch (screen_) {
     case Screen::Main: drawMain(); break;
     case Screen::Live: drawLive(); break;
+    case Screen::Status: drawStatus(); break;
     case Screen::Edit: drawEdit(); break;
   }
 }
@@ -118,21 +212,42 @@ void handleAddDevice(uint32_t now) {
   if (button.isHeld() && !addDeviceHandled_ && button.heldMs() > config::kAddDeviceHoldMs) {
     addDeviceHandled_ = true;
     wifi_service::startSetupAp();
-    setupApNoticeUntilMs_ = now + config::kSetupApNoticeMs;
+    char line[24];
+    snprintf(line, sizeof(line), "SSID:%s", config::kSetupApSsid);
+    notice("WiFi setup mode", line, now, config::kSetupApNoticeMs);
     showScreen(screen_);
   }
   button.takePress();  // ทิ้งเหตุการณ์กดสั้น
 }
 
+// Exit กดค้าง 3 วินาที (หน้าไหนก็ได้) -> เปิด/ยกเลิกหยุดฉุกเฉิน
+void handleExitHold(uint32_t now) {
+  Button& button = buttons::exitButton;
+  if (!button.isHeld()) exitHoldHandled_ = false;
+  if (button.isHeld() && !exitHoldHandled_ && button.heldMs() > config::kEstopHoldMs) {
+    exitHoldHandled_ = true;
+    bool on = !controller::estopActive();
+    controller::setEstop(on);
+    notice(on ? "EMERGENCY STOP ON" : "E-STOP released", on ? "Fan and pump off" : "Back to auto", now,
+           config::kUiMessageMs);
+    showScreen(Screen::Main);
+  }
+}
+
 // คืน true ถ้ามีการกดปุ่ม (ใช้รีเซ็ตตัวจับเวลา idle)
 bool handleBrowse() {
   bool acted = false;
-  if (buttons::upButton.takePress() || buttons::downButton.takePress()) {
-    showScreen(screen_ == Screen::Main ? Screen::Live : Screen::Main);
+  if (buttons::upButton.takePress()) {
+    showScreen(screen_ == Screen::Main ? Screen::Status : screen_ == Screen::Live ? Screen::Main : Screen::Live);
+    acted = true;
+  }
+  if (buttons::downButton.takePress()) {
+    showScreen(screen_ == Screen::Main ? Screen::Live : screen_ == Screen::Live ? Screen::Status : Screen::Main);
     acted = true;
   }
   if (buttons::setButton.takePress()) {
-    editDraft_ = settings::current();
+    loadDraft();
+    setHoldHandled_ = true;  // กด Set ค้างตอนเข้าหน้าแก้ ต้องไม่ถูกนับเป็นสั่งบันทึก
     editField_ = 0;
     invalidMessageUntilMs_ = 0;
     showScreen(Screen::Edit);
@@ -142,25 +257,37 @@ bool handleBrowse() {
   return acted;
 }
 
+bool saveDraft(uint32_t now) {
+  if (controller::applyConfig(draftConfig())) {
+    showScreen(Screen::Main);
+    return true;
+  }
+  invalidMessageUntilMs_ = now + config::kUiMessageMs;
+  return false;
+}
+
 bool handleEdit(uint32_t now) {
   bool acted = false;
   if (buttons::upButton.takeRepeat()) {
-    *editFieldValue(editField_) += config::kEditStep;
+    stepField(editField_, +1);
     acted = true;
   }
   if (buttons::downButton.takeRepeat()) {
-    *editFieldValue(editField_) -= config::kEditStep;
+    stepField(editField_, -1);
     acted = true;
   }
-  if (buttons::setButton.takePress()) {  // ไปช่องถัดไป ช่องสุดท้าย = บันทึก
+  Button& set = buttons::setButton;
+  if (!set.isHeld()) setHoldHandled_ = false;
+  if (set.isHeld() && !setHoldHandled_ && set.heldMs() > config::kSaveHoldMs) {  // ค้าง = บันทึกเลย ไม่ต้องกดจนสุดช่อง
+    setHoldHandled_ = true;
+    set.takePress();
+    saveDraft(now);
+    return true;
+  }
+  if (set.takePress()) {  // ไปช่องถัดไป ช่องสุดท้าย = บันทึก (ถ้ากดค้างจะถูกแปลงเป็นบันทึกเมื่อครบเวลา)
     acted = true;
-    if (editField_ < kEditFieldCount - 1) {
-      editField_++;
-    } else if (controller::applyThresholds(editDraft_)) {
-      showScreen(Screen::Main);
-    } else {
-      invalidMessageUntilMs_ = now + config::kUiMessageMs;
-    }
+    if (editField_ < kFieldCount - 1) editField_++;
+    else saveDraft(now);
   }
   if (buttons::exitButton.takePress()) {  // ยกเลิก ไม่บันทึก
     showScreen(Screen::Main);
@@ -182,6 +309,7 @@ void update() {
   uint32_t now = millis();
 
   handleAddDevice(now);
+  handleExitHold(now);
   bool acted = (screen_ == Screen::Edit) ? handleEdit(now) : handleBrowse();
 
   if (acted) {
