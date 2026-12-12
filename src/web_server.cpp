@@ -5,6 +5,7 @@
 #include "config.h"
 #include "relays.h"
 #include "sensors.h"
+#include "controller.h"
 #include "settings.h"
 #include "web_pages.h"
 #include "wifi_service.h"
@@ -60,7 +61,7 @@ void handleSaveSettings() {
   candidate.pumpOnHumidityPct = server_.arg("pumpOnHum").toFloat();
   candidate.pumpOffHumidityPct = server_.arg("pumpOffHum").toFloat();
 
-  if (!hasAllFields || !settings::apply(candidate)) {
+  if (!hasAllFields || !controller::applyThresholds(candidate)) {
     server_.send(400, "text/plain; charset=utf-8", "ค่าไม่ถูกต้อง (ต้อง ปิด < เปิด และอยู่ในช่วงที่สมเหตุสมผล)");
     return;
   }

@@ -1,8 +1,12 @@
-// ค่าตั้งที่ผู้ใช้แก้ได้ (เกณฑ์เปิด/ปิดพัดลมและปั๊ม) เก็บในแฟลช
+// ค่าตั้งของตู้ เก็บในแฟลช (NVS) ใช้ชนิดเดียวกับแกนควบคุม gl::Config
+// ส่วน "ผู้ใช้แก้ค่า" ต้องผ่าน controller::applyThresholds() เพื่อให้ซิงก์กับเซิร์ฟเวอร์และบันทึกให้
 #pragma once
 
 #include <Arduino.h>
 
+#include "config_model.h"
+
+// มุมมองเฉพาะเกณฑ์ 4 ค่าที่หน้าจอตู้และเว็บในตู้แก้ได้
 struct Settings {
   float fanOnTempC;          // อุณหภูมิสูงกว่านี้ -> เปิดพัดลม
   float fanOffTempC;         // อุณหภูมิต่ำกว่านี้ -> ปิดพัดลม
@@ -12,10 +16,20 @@ struct Settings {
 
 namespace settings {
 
-Settings defaults();                    // ค่าเริ่มต้น (ตรงกับจอเดิม: T 33-36, H 35-40)
-void load();                            // อ่านจากแฟลช (ไม่เคยบันทึก -> ใช้ค่าเริ่มต้น)
-const Settings& current();              // ค่าที่ใช้อยู่ตอนนี้
-bool isValid(const Settings& candidate);  // ตรวจว่าเกณฑ์สมเหตุสมผล (ปิด < เปิด และอยู่ในช่วง)
-bool apply(const Settings& candidate);  // ตรวจ -> ใช้ -> บันทึกแฟลช คืน false ถ้าไม่ผ่าน
+void load();                                // อ่านจากแฟลช (ไม่เคยบันทึก -> ค่าเริ่มต้น; ค่าเพี้ยน -> ค่าเริ่มต้น)
+const gl::Config& config();                 // ค่าตั้งเต็ม ณ ตอนโหลด/บันทึกล่าสุด
+const Settings& current();                  // เฉพาะเกณฑ์ 4 ค่า (ตามค่าตั้งที่บันทึกล่าสุด)
+bool isValid(const Settings& candidate);    // ตรวจว่าเกณฑ์ 4 ค่าสมเหตุสมผล
+gl::Config withThresholds(const gl::Config& base, const Settings& candidate);
+void save(const gl::Config& config);        // บันทึกลงแฟลช (เขียนเฉพาะเมื่อค่าเปลี่ยน)
+
+// สถานะที่ต้องรอดหลังไฟดับ
+struct Runtime {
+  bool estop;
+  bool resting;  // ไฟดับตอนปั๊มอยู่ในช่วงพัก
+};
+Runtime loadRuntime();
+void saveEstop(bool on);
+void saveResting(bool on);
 
 }  // namespace settings

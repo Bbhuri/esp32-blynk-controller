@@ -12,7 +12,6 @@ SensorReading readings_[config::kMaxSensorAddress + 1];
 
 float medianTempC_ = NAN;
 float medianHumidityPct_ = NAN;
-uint32_t lastGoodReadingMs_ = 0;
 bool hasData_ = false;
 
 // ค่ากลางของอาเรย์ (เรียงในที่เดิม) n >= 1 ถ้า n เป็นคู่ เฉลี่ยสองตัวกลาง
@@ -74,7 +73,6 @@ void poll() {
   if (goodCount > 0) {
     medianTempC_ = medianOf(temps, goodCount);
     medianHumidityPct_ = medianOf(humidities, goodCount);
-    lastGoodReadingMs_ = millis();
     hasData_ = true;
   }
 }
@@ -98,7 +96,5 @@ int okCount() {
 bool hasData() { return hasData_; }
 float temperatureC() { return medianTempC_; }
 float humidityPct() { return medianHumidityPct_; }
-
-bool isDataStale() { return !hasData_ || (millis() - lastGoodReadingMs_ > config::kSensorLostTimeoutMs); }
 
 }  // namespace sensors

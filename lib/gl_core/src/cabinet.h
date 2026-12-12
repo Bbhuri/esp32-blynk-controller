@@ -48,7 +48,8 @@ class Cabinet {
   // ข้อความ JSON ดิบที่ต้องแนบใน state เป็นคีย์ "sim" (เฉพาะตู้เสมือน) ว่าง = ไม่แนบ
   void setSimJson(const std::string& json) { simJson_ = json; }
 
-  // แก้ค่าตั้งที่หน้าตู้: ต้องมีนาฬิกาตรง (ใช้เป็นเวลาแก้ล่าสุด) แล้วส่งค่าไปเซิร์ฟเวอร์ คืน false ถ้าไม่ผ่านการตรวจ
+  // แก้ค่าตั้งที่หน้าตู้ แล้วส่งค่าไปเซิร์ฟเวอร์เมื่อออนไลน์ คืน false ถ้าไม่ผ่านการตรวจ
+  // epochSec <= 0 (นาฬิกายังไม่ตรง) ก็แก้ได้ โดยเวลาแก้จะเป็นค่าเดิม + 1
   bool setLocalConfig(const Config& config, int64_t epochSec);
 
   Control& control() { return control_; }

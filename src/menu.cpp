@@ -7,6 +7,7 @@
 #include "lcd_display.h"
 #include "relays.h"
 #include "sensors.h"
+#include "controller.h"
 #include "settings.h"
 #include "wifi_service.h"
 
@@ -155,7 +156,7 @@ bool handleEdit(uint32_t now) {
     acted = true;
     if (editField_ < kEditFieldCount - 1) {
       editField_++;
-    } else if (settings::apply(editDraft_)) {
+    } else if (controller::applyThresholds(editDraft_)) {
       showScreen(Screen::Main);
     } else {
       invalidMessageUntilMs_ = now + config::kUiMessageMs;

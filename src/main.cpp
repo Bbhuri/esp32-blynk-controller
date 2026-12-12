@@ -7,6 +7,7 @@
 //   buttons / lcd_display / menu  ปุ่มและจอหน้าตู้
 
 #include <Arduino.h>
+#include <esp_task_wdt.h>
 
 #include "buttons.h"
 #include "controller.h"
@@ -15,6 +16,7 @@
 #include "relays.h"
 #include "sensors.h"
 #include "settings.h"
+#include "time_sync.h"
 #include "web_server.h"
 #include "wifi_service.h"
 
@@ -22,7 +24,7 @@ void setup() {
   relays::begin();  // ปิดรีเลย์ก่อนเสมอ (ไฟกลับมาก็เริ่มจากปิด)
 
   Serial.begin(115200);
-  settings::load();
+  controller::begin();  // โหลดค่าตั้ง + กู้สถานะหลังไฟดับ
   buttons::begin();
 
   lcd_display::begin();
@@ -33,11 +35,17 @@ void setup() {
   sensors::scan();
 
   wifi_service::begin();  // ไม่รอ ไม่บล็อก
+  time_sync::begin();     // ขอเวลา NTP เมื่อ Wi-Fi ต่อได้
   web_server::begin();
   menu::begin();
+
+  // ถ้าลูปหลักค้างเกิน 30 วินาที ให้รีบูต (รีเลย์เริ่มจากปิดเสมอ)
+  esp_task_wdt_init(30, true);
+  esp_task_wdt_add(nullptr);
 }
 
 void loop() {
+  esp_task_wdt_reset();
   web_server::handleClient();
   menu::update();
   wifi_service::update();

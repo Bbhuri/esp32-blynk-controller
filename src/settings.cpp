@@ -5,49 +5,97 @@
 namespace settings {
 
 namespace {
-Settings current_ = defaults();
-const char* kNamespace = "ctrl";
-}  // namespace
+const char* kNamespace = "ctrl";  // key เดิม (fanOn, fanOff, pumpOn, pumpOff) คงไว้ ค่าที่เคยบันทึกยังใช้ได้
+gl::Config config_ = gl::defaultConfig();
+Settings view_;
 
-Settings defaults() {
-  Settings s;
-  s.fanOnTempC = 36.0f;
-  s.fanOffTempC = 33.0f;
-  s.pumpOnHumidityPct = 35.0f;
-  s.pumpOffHumidityPct = 40.0f;
-  return s;
+void refreshView() {
+  view_.fanOnTempC = config_.fanOnTempC;
+  view_.fanOffTempC = config_.fanOffTempC;
+  view_.pumpOnHumidityPct = config_.pumpOnHumidityPct;
+  view_.pumpOffHumidityPct = config_.pumpOffHumidityPct;
 }
+}  // namespace
 
 void load() {
   Preferences prefs;
   prefs.begin(kNamespace, true);
-  Settings d = defaults();
-  current_.fanOnTempC = prefs.getFloat("fanOn", d.fanOnTempC);
-  current_.fanOffTempC = prefs.getFloat("fanOff", d.fanOffTempC);
-  current_.pumpOnHumidityPct = prefs.getFloat("pumpOn", d.pumpOnHumidityPct);
-  current_.pumpOffHumidityPct = prefs.getFloat("pumpOff", d.pumpOffHumidityPct);
+  gl::Config d = gl::defaultConfig();
+  gl::Config c = d;
+  c.fanOnTempC = prefs.getFloat("fanOn", d.fanOnTempC);
+  c.fanOffTempC = prefs.getFloat("fanOff", d.fanOffTempC);
+  c.pumpOnHumidityPct = prefs.getFloat("pumpOn", d.pumpOnHumidityPct);
+  c.pumpOffHumidityPct = prefs.getFloat("pumpOff", d.pumpOffHumidityPct);
+  c.waterMinutes = prefs.getFloat("waterMin", d.waterMinutes);
+  c.maxRunMinutes = prefs.getFloat("maxRun", d.maxRunMinutes);
+  c.restMinutes = prefs.getFloat("rest", d.restMinutes);
+  if (prefs.isKey("wCount")) {
+    c.waterCount = prefs.getUChar("wCount", 0);
+    for (int i = 0; i < gl::kMaxWaterTimes; i++) {
+      char key[4] = {'w', (char)('0' + i), 0, 0};
+      c.waterTimes[i] = prefs.getUShort(key, 0);
+    }
+  }
+  c.updatedAtMs = prefs.getULong64("stamp", 0);
   prefs.end();
-  if (!isValid(current_)) current_ = d;  // ค่าในแฟลชเพี้ยน -> กลับไปค่าเริ่มต้น
+  config_ = (gl::validate(c) == nullptr) ? c : d;  // ค่าในแฟลชเพี้ยน -> กลับไปค่าเริ่มต้น
+  refreshView();
 }
 
-const Settings& current() { return current_; }
+const gl::Config& config() { return config_; }
+const Settings& current() { return view_; }
 
 bool isValid(const Settings& s) {
-  return s.fanOffTempC < s.fanOnTempC && s.pumpOnHumidityPct < s.pumpOffHumidityPct && s.fanOnTempC < 80.0f &&
-         s.fanOffTempC > -10.0f && s.pumpOnHumidityPct >= 0.0f && s.pumpOffHumidityPct <= 100.0f;
+  gl::Config c = withThresholds(config_, s);
+  return gl::validate(c) == nullptr;
 }
 
-bool apply(const Settings& candidate) {
-  if (!isValid(candidate)) return false;
-  current_ = candidate;
+gl::Config withThresholds(const gl::Config& base, const Settings& s) {
+  gl::Config c = base;
+  c.fanOnTempC = s.fanOnTempC;
+  c.fanOffTempC = s.fanOffTempC;
+  c.pumpOnHumidityPct = s.pumpOnHumidityPct;
+  c.pumpOffHumidityPct = s.pumpOffHumidityPct;
+  return c;
+}
+
+void save(const gl::Config& c) {
+  if (memcmp(&c, &config_, sizeof(c)) == 0) return;  // ไม่เปลี่ยน ไม่เขียนแฟลช (ถนอมอายุ)
+  config_ = c;
+  refreshView();
   Preferences prefs;
   prefs.begin(kNamespace, false);
-  prefs.putFloat("fanOn", current_.fanOnTempC);
-  prefs.putFloat("fanOff", current_.fanOffTempC);
-  prefs.putFloat("pumpOn", current_.pumpOnHumidityPct);
-  prefs.putFloat("pumpOff", current_.pumpOffHumidityPct);
+  prefs.putFloat("fanOn", c.fanOnTempC);
+  prefs.putFloat("fanOff", c.fanOffTempC);
+  prefs.putFloat("pumpOn", c.pumpOnHumidityPct);
+  prefs.putFloat("pumpOff", c.pumpOffHumidityPct);
+  prefs.putFloat("waterMin", c.waterMinutes);
+  prefs.putFloat("maxRun", c.maxRunMinutes);
+  prefs.putFloat("rest", c.restMinutes);
+  prefs.putUChar("wCount", c.waterCount);
+  for (int i = 0; i < gl::kMaxWaterTimes; i++) {
+    char key[4] = {'w', (char)('0' + i), 0, 0};
+    prefs.putUShort(key, c.waterTimes[i]);
+  }
+  prefs.putULong64("stamp", c.updatedAtMs);
   prefs.end();
-  return true;
 }
+
+Runtime loadRuntime() {
+  Preferences prefs;
+  prefs.begin(kNamespace, true);
+  Runtime r = {prefs.getBool("estop", false), prefs.getBool("resting", false)};
+  prefs.end();
+  return r;
+}
+
+static void saveFlag(const char* key, bool on) {
+  Preferences prefs;
+  prefs.begin(kNamespace, false);
+  prefs.putBool(key, on);
+  prefs.end();
+}
+void saveEstop(bool on) { saveFlag("estop", on); }
+void saveResting(bool on) { saveFlag("resting", on); }
 
 }  // namespace settings

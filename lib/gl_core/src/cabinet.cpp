@@ -57,11 +57,11 @@ void Cabinet::publishConfigState() {
 }
 
 bool Cabinet::setLocalConfig(const Config& config, int64_t epochSec) {
-  if (epochSec <= 0) return false;
   Config c = config;
   normalizeWaterTimes(c);
   if (validate(c) != nullptr) return false;
-  uint64_t stamp = (uint64_t)epochSec * 1000;
+  // ไม่มีนาฬิกา (ไม่มี Wi-Fi) ก็ยังแก้ที่ตู้ได้ ใช้ตัวนับต่อจากค่าเดิมเป็นเวลาแก้
+  uint64_t stamp = epochSec > 0 ? (uint64_t)epochSec * 1000 : 0;
   if (stamp <= control_.config().updatedAtMs) stamp = control_.config().updatedAtMs + 1;  // ต้องใหม่กว่าเดิมเสมอ
   c.updatedAtMs = stamp;
   control_.setConfig(c);

@@ -25,6 +25,5 @@ int okCount();                                  // จำนวนที่ต�
 bool hasData();                // เคยอ่านได้อย่างน้อยหนึ่งครั้ง
 float temperatureC();
 float humidityPct();
-bool isDataStale();            // ยังไม่เคยอ่านได้ หรืออ่านไม่ได้นานเกิน kSensorLostTimeoutMs
 
 }  // namespace sensors

@@ -24,7 +24,7 @@ constexpr uint32_t kRs485Baud = 9600;
 constexpr uint8_t kMaxSensorAddress = 10;               // สแกน address 1..10 ตอนเปิดเครื่อง
 constexpr uint32_t kModbusResponseTimeoutMs = 400;
 constexpr uint32_t kSensorPollIntervalMs = 10000;       // อ่านเซนเซอร์ + ควบคุมทุก 10 วินาที
-constexpr uint32_t kSensorLostTimeoutMs = 5UL * 60UL * 1000UL;  // ไม่มีค่าดีเกิน 5 นาที -> ปิดรีเลย์ทั้งหมด
+constexpr int kSensorLostPolls = 3;  // อ่านไม่ได้ 3 รอบติด (30 วินาที) = เซนเซอร์เสีย (ตัดสินใน gl::Cabinet)
 
 // ---------- จอ LCD (I2C) ----------
 constexpr int kI2cSdaPin = 21;

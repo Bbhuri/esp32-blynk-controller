@@ -41,7 +41,6 @@ void test_local_edit_is_sent_once_server_online() {
   Fake t; Cabinet c(&t);
   Config cfg = defaultConfig();
   cfg.fanOnTempC = 37;
-  TEST_ASSERT_FALSE(c.setLocalConfig(cfg, 0));  // นาฬิกายังไม่ตรง ไม่รับ
   TEST_ASSERT_TRUE(c.setLocalConfig(cfg, kEpoch));
   TEST_ASSERT_EQUAL(0, t.count("config_state"));  // เซิร์ฟเวอร์ยังไม่ออนไลน์ รอไว้
   c.onMessage("server", R"({"online":true})", 0, kEpoch, 420);
@@ -53,6 +52,15 @@ void test_local_edit_is_sent_once_server_online() {
   TEST_ASSERT_EQUAL_STRING("07:00", d["water_times"][0]);
   Config bad = cfg; bad.fanOffTempC = 50;
   TEST_ASSERT_FALSE(c.setLocalConfig(bad, kEpoch));
+}
+
+void test_local_edit_without_clock_still_applies() {
+  Fake t; Cabinet c(&t);
+  c.onMessage("config", R"({"fan_on_temp":38,"updated_at_ms":5000})", 0, 0, 420);
+  Config cfg = c.control().config(); cfg.fanOnTempC = 39;
+  TEST_ASSERT_TRUE(c.setLocalConfig(cfg, 0));
+  TEST_ASSERT_EQUAL_FLOAT(39, c.control().config().fanOnTempC);
+  TEST_ASSERT_EQUAL_UINT64(5001, c.control().config().updatedAtMs);
 }
 
 void test_command_flow_and_dedupe() {
@@ -74,6 +82,7 @@ int main(int, char**) {
   RUN_TEST(test_newer_config_applies_older_is_ignored);
   RUN_TEST(test_invalid_config_is_rejected);
   RUN_TEST(test_local_edit_is_sent_once_server_online);
+  RUN_TEST(test_local_edit_without_clock_still_applies);
   RUN_TEST(test_command_flow_and_dedupe);
   return UNITY_END();
 }
