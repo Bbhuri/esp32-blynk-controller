@@ -75,7 +75,7 @@ def current_config():
 
 # ---------- MQTT ----------
 def on_connect(client, *_):
-    for topic in ("telemetry", "state", "ack", "alert"):
+    for topic in ("telemetry", "state", "ack", "alert", "event"):
         client.subscribe(BASE + topic, qos=1)
     client.publish(BASE + "server", json.dumps({"online": True}), qos=1, retain=True)
     config = current_config()
@@ -101,6 +101,11 @@ def on_message(client, userdata, message):
                       (row["id"], data["status"], data.get("reason", "")))
                 if event := waiting.get(str(row["id"])):
                     event.set()
+        elif topic == "event":
+            if data["actuator"] in ("fan", "pump"):
+                query("INSERT INTO device_events (greenhouse_id, actuator, is_on, reason, detail, happened_at) "
+                      "VALUES (1,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
+                      (data["actuator"], bool(data["on"]), str(data["reason"])[:40], str(data.get("detail", ""))[:40], data["time"]))
         elif topic == "alert":
             query("INSERT INTO alerts (greenhouse_id, type, message, created_at) VALUES (1,%s,%s,%s)",
                   (data["type"], data["message"], data["time"]))
@@ -278,6 +283,12 @@ def list_alerts(user=Depends(current_user)):
 def ack_alert(alert_id: int, user=Depends(keeper)):
     query("UPDATE alerts SET ack_by=%s, ack_at=now() WHERE id=%s AND ack_at IS NULL", (user["id"], alert_id))
     return {"ok": True}
+
+
+@app.get("/api/events")
+def list_events(user=Depends(current_user)):
+    return query("SELECT id, happened_at, actuator, is_on, reason, detail FROM device_events "
+                 "ORDER BY happened_at DESC, id DESC LIMIT 100")
 
 
 @app.get("/api/audit")

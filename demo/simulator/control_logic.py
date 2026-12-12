@@ -30,6 +30,8 @@ class Controller:
     watering_until: float = 0.0
     last_water_key: str = ""
     sensors_lost: bool = False
+    events: list = field(default_factory=list)  # เหตุการณ์เปิด/ปิดที่ยังไม่ถูกส่ง ผู้เรียกเป็นคนดึงออก
+    pump_on_reason: str = ""
 
     def set_manual(self, actuator, on, expires_at):
         self.manual[actuator] = (on, expires_at)
@@ -41,9 +43,11 @@ class Controller:
     def step(self, now, clock, temp, hum, sensors_lost):
         """now = เวลาเป็นวินาที, clock = "YYYY-MM-DD HH:MM" ของเครื่อง คืนรายการแจ้งเตือน (type, message)"""
         cfg, alerts = self.config, []
+        expired = set()
         for name, (_, expires) in list(self.manual.items()):
-            if now >= expires:
+            if expires is not None and now >= expires:
                 del self.manual[name]
+                expired.add(name)
 
         if sensors_lost and not self.sensors_lost:
             alerts.append(("sensor_lost", "ไม่มีข้อมูลเซนเซอร์ ปิดพัดลม ปั๊มรดตามเวลาเท่านั้น"))
@@ -90,8 +94,42 @@ class Controller:
             self.pump_since = now
         if not pump:
             self.pump_since = None
+        self._record(fan, pump, now, clock, temp, hum, sensors_lost, expired, cut)
         self.fan, self.pump = fan, pump
         return alerts
+
+    def _record(self, fan, pump, now, clock, temp, hum, sensors_lost, expired, cut):
+        """จดเหตุการณ์เมื่อพัดลมหรือปั๊มเปลี่ยนสถานะ พร้อมรหัสเหตุผล (หน้าเว็บแปลเป็นข้อความ)"""
+        def add(actuator, on, reason, detail=""):
+            self.events.append({"actuator": actuator, "on": on, "reason": reason, "detail": detail})
+
+        if fan != self.fan:
+            if self.estop:
+                add("fan", fan, "estop")
+            elif "fan" in expired:
+                add("fan", fan, "manual_end")
+            elif "fan" in self.manual:
+                add("fan", fan, "manual")
+            elif sensors_lost:
+                add("fan", fan, "sensors_lost")
+            else:
+                add("fan", fan, "temp_high" if fan else "temp_ok", f"{temp:.1f}")
+        if pump != self.pump:
+            if self.estop:
+                add("pump", pump, "estop")
+            elif cut and not pump:
+                add("pump", pump, "cutoff", f"{self.config['max_run_minutes']:g}")
+            elif "pump" in expired:
+                add("pump", pump, "manual_end")
+            elif "pump" in self.manual:
+                add("pump", pump, "manual")
+            elif pump:
+                scheduled = now < self.watering_until
+                self.pump_on_reason = "schedule" if scheduled else "humidity_low"
+                add("pump", pump, self.pump_on_reason, clock[-5:] if scheduled else f"{hum:.1f}")
+            else:
+                ended = self.pump_on_reason == "schedule"
+                add("pump", pump, "schedule_end" if ended else "humidity_ok", "" if ended or hum is None else f"{hum:.1f}")
 
     def mode(self, now):
         if self.estop:

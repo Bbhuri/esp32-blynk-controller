@@ -57,6 +57,51 @@ class ControlLogicTest(unittest.TestCase):
         c.step(200, DAY + "10:03", 30, 50, False)
         self.assertFalse(c.pump)
 
+    def drain(self, c):
+        events, c.events = c.events, []
+        return [(e["actuator"], e["on"], e["reason"], e["detail"]) for e in events]
+
+    def test_fan_events_say_why(self):
+        c = Controller()
+        c.step(0, DAY + "10:00", 32, 50, False)
+        self.assertEqual(self.drain(c), [])
+        c.step(10, DAY + "10:00", 37.24, 50, False)
+        self.assertEqual(self.drain(c), [("fan", True, "temp_high", "37.2")])
+        c.step(20, DAY + "10:00", 34, 50, False)
+        self.assertEqual(self.drain(c), [])
+        c.step(30, DAY + "10:00", 32, 50, False)
+        self.assertEqual(self.drain(c), [("fan", False, "temp_ok", "32.0")])
+        c.step(40, DAY + "10:00", 37, 50, False)
+        c.step(50, DAY + "10:00", None, None, True)
+        self.assertEqual(self.drain(c)[-1], ("fan", False, "sensors_lost", ""))
+
+    def test_pump_events_tell_schedule_from_humidity(self):
+        c = Controller()
+        c.step(0, DAY + "07:00", 30, 50, False)
+        self.assertEqual(self.drain(c), [("pump", True, "schedule", "07:00")])
+        c.step(301, DAY + "07:05", 30, 50, False)
+        self.assertEqual(self.drain(c), [("pump", False, "schedule_end", "")])
+        c.step(400, DAY + "10:00", 30, 20, False)
+        self.assertEqual(self.drain(c), [("pump", True, "humidity_low", "20.0")])
+        c.step(410, DAY + "10:00", 30, 45, False)
+        self.assertEqual(self.drain(c), [("pump", False, "humidity_ok", "45.0")])
+
+    def test_cutoff_manual_and_estop_events(self):
+        c = Controller()
+        c.step(0, DAY + "10:00", 30, 20, False)
+        self.drain(c)
+        c.step(600, DAY + "10:10", 30, 20, False)
+        self.assertEqual(self.drain(c), [("pump", False, "cutoff", "10")])
+        c.set_manual("fan", True, 700)
+        c.step(601, DAY + "10:10", 30, 50, False)
+        c.step(700, DAY + "10:12", 30, 50, False)
+        self.assertEqual(self.drain(c), [("fan", True, "manual", ""), ("fan", False, "manual_end", "")])
+        c.step(701, DAY + "10:12", 40, 50, False)
+        self.drain(c)
+        c.set_estop(True)
+        c.step(702, DAY + "10:12", 40, 50, False)
+        self.assertEqual(self.drain(c), [("fan", False, "estop", "")])
+
     def test_emergency_stop_turns_everything_off(self):
         c = Controller()
         c.step(0, DAY + "10:00", 40, 20, False)

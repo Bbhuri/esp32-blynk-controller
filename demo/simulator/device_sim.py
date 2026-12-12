@@ -97,6 +97,9 @@ def tick(client):
     now = time.time()
     for kind, message in controller.step(now, datetime.now().strftime("%Y-%m-%d %H:%M"), temp, hum, not ok):
         outbox.append(("alert", {"type": kind, "message": message, "time": now_iso()}))
+    events, controller.events = controller.events, []
+    for event in events:
+        outbox.append(("event", {**event, "time": now_iso()}))
     publish(client, "state", {
         "time": now_iso(), "temp": temp, "hum": hum, "sensors": last_readings,
         "fan": controller.fan, "pump": controller.pump, "estop": controller.estop,

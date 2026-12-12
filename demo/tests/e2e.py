@@ -87,6 +87,10 @@ def run():
     def state():
         return get("/state")["state"]
 
+    def logged(actuator, is_on, reason):
+        return wait_for(lambda: any((e["actuator"], e["is_on"], e["reason"]) == (actuator, is_on, reason)
+                                    for e in get("/events")), 15)
+
     def sim(**body):
         call("/sim", "POST", body, keeper)
 
@@ -130,12 +134,16 @@ def run():
     check("ตู้จำลองออนไลน์", wait_for(lambda: get("/state")["online"]))
     sim(temp=38, hum=60, sensor_fail=False)
     check("ร้อน -> พัดลมเปิด", wait_for(lambda: state()["fan"]))
+    check("log: พัดลมเปิดเพราะอุณหภูมิสูง", logged("fan", True, "temp_high"))
     sim(temp=30)
     check("เย็นลง -> พัดลมปิด", wait_for(lambda: not state()["fan"]))
+    check("log: พัดลมปิดเพราะอุณหภูมิลดลง", logged("fan", False, "temp_ok"))
     result = command("pump", "on")
     check("สั่งเปิดปั๊มสำเร็จ", result[0] == "done" and wait_for(lambda: state()["pump"]), result)
+    check("log: ปั๊มเปิดเพราะผู้ใช้สั่ง", logged("pump", True, "manual"))
     command("estop", "on")
     check("หยุดฉุกเฉินปิดทุกอย่าง", wait_for(lambda: state()["estop"] and not state()["pump"]))
+    check("log: ปั๊มปิดเพราะหยุดฉุกเฉิน", logged("pump", False, "estop"))
     result = command("fan", "on")
     check("สั่งตอนหยุดฉุกเฉินถูกปฏิเสธ", result[0] == "failed", result)
     command("estop", "off")
@@ -147,7 +155,9 @@ def run():
     now = time.localtime(time.time() + 61 - time.localtime().tm_sec)
     call("/config", "PUT", {**config, "water_times": [time.strftime("%H:%M", now)], "water_minutes": 0.1}, keeper)
     check("ถึงเวลารดน้ำ -> ปั๊มเปิดเอง", wait_for(lambda: state()["pump"], 75))
+    check("log: ปั๊มเปิดเพราะถึงเวลารดน้ำ", logged("pump", True, "schedule"))
     check("ครบเวลารด -> ปั๊มปิด", wait_for(lambda: not state()["pump"], 20))
+    check("log: ปั๊มปิดเพราะครบเวลารด", logged("pump", False, "schedule_end"))
 
     call("/config", "PUT", {**config, "water_times": [], "max_run_minutes": 0.1, "rest_minutes": 0}, keeper)
     before = len(get("/alerts"))
@@ -157,10 +167,15 @@ def run():
     check("พัก 0 นาที ไม่แจ้งเตือนรัว", cutoffs <= 3, f"{cutoffs} alerts in 15 s")
     call("/config", "PUT", {**config, "max_run_minutes": 0.1}, keeper)
     check("ปั๊มถูกตัดและเข้าช่วงพัก", wait_for(lambda: state()["locked_seconds"] > 3500 and not state()["pump"], 20))
+    check("log: ปั๊มถูกตัดเพราะทำงานครบเวลา", logged("pump", False, "cutoff"))
+    check("log: ปั๊มเปิดเพราะความชื้นต่ำ", logged("pump", True, "humidity_low"))
     result = command("pump", "on")
     check("สั่งปั๊มช่วงพักถูกปฏิเสธ", result[0] == "failed", result)
+    sim(temp=38)
+    check("ร้อนอีกครั้ง -> พัดลมเปิด", wait_for(lambda: state()["fan"]))
     sim(sensor_fail=True)
     check("เซนเซอร์เสีย -> พัดลมปิด", wait_for(lambda: state()["temp"] is None and not state()["fan"]))
+    check("log: พัดลมปิดเพราะเซนเซอร์เสีย", logged("fan", False, "sensors_lost"))
     check("แจ้งเตือนเซนเซอร์เสีย", wait_for(lambda: any(a["type"] == "sensor_lost" for a in get("/alerts"))))
     alert = get("/alerts")[0]
     call(f"/alerts/{alert['id']}/ack", "POST", token=keeper)

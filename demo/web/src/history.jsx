@@ -19,6 +19,22 @@ function detailText(target) {
     + `ปั๊ม ${c.pump_on_hum}/${c.pump_off_hum} %RH · สูงสุด ${c.max_run_minutes} นาที พัก ${c.rest_minutes} นาที`;
 }
 
+/** รหัสเหตุผลจากตู้ -> ข้อความ (ตู้ส่งเป็นรหัส ภาษาไทยอยู่ที่หน้าเว็บ) */
+const REASON = {
+  temp_high: (d) => `อุณหภูมิสูงกว่าที่ตั้ง (${d} °C)`,
+  temp_ok: (d) => `อุณหภูมิลดลงถึงเกณฑ์ปิด (${d} °C)`,
+  humidity_low: (d) => `ความชื้นต่ำกว่าที่ตั้ง (${d} %RH)`,
+  humidity_ok: (d) => `ความชื้นถึงเกณฑ์ปิด (${d} %RH)`,
+  schedule: (d) => `ถึงเวลารดน้ำ ${d} น.`,
+  schedule_end: () => 'ครบเวลารดน้ำ',
+  manual: () => 'ผู้ใช้สั่งจากเว็บ',
+  manual_end: () => 'คำสั่งมือหมดเวลา กลับเป็นอัตโนมัติ',
+  cutoff: (d) => `ปั๊มทำงานครบ ${d} นาที จึงตัดและพัก`,
+  estop: () => 'หยุดฉุกเฉิน',
+  sensors_lost: () => 'เซนเซอร์เสีย ปิดพัดลม',
+};
+const reasonText = (e) => (REASON[e.reason] ? REASON[e.reason](e.detail) : e.reason);
+
 /** จอกว้างแสดงเป็นตาราง จอมือถือแสดงเป็นการ์ดทีละรายการ */
 function Records({ head, rows, empty }) {
   if (rows.length === 0) return <Card withBorder><Text c="dimmed" ta="center" py="md">{empty}</Text></Card>;
@@ -56,6 +72,7 @@ export default function History({ role }) {
   const [alerts, reloadAlerts] = usePoll('/alerts');
   const [commands] = usePoll('/commands', 2000);
   const [logs] = usePoll('/audit', 5000);
+  const [events] = usePoll('/events', 3000);
   const ack = (id) => api(`/alerts/${id}/ack`, { method: 'POST' }).then(reloadAlerts).catch(showError);
   const open = (alerts || []).filter((a) => !a.ack_by).length;
 
@@ -69,12 +86,21 @@ export default function History({ role }) {
     <Tabs defaultValue="alerts">
       <Tabs.List grow mb="md">
         <Tabs.Tab value="alerts" rightSection={open > 0 ? <Badge color="red" size="sm" circle>{open}</Badge> : null}>แจ้งเตือน</Tabs.Tab>
+        <Tabs.Tab value="events">อุปกรณ์</Tabs.Tab>
         <Tabs.Tab value="commands">คำสั่ง</Tabs.Tab>
         <Tabs.Tab value="logs">การใช้งาน</Tabs.Tab>
       </Tabs.List>
       <Tabs.Panel value="alerts">
         <Records empty="ยังไม่มีการแจ้งเตือน" head={['เวลา', 'รายละเอียด', 'การรับทราบ']}
           rows={(alerts || []).map((a) => [a.id, [timeText(a.created_at), a.message, ackCell(a)]])} />
+      </Tabs.Panel>
+      <Tabs.Panel value="events">
+        <Records empty="ยังไม่มีการเปิดปิดอุปกรณ์" head={['เวลา', 'อุปกรณ์', 'สถานะ', 'เหตุผล']}
+          rows={(events || []).map((e) => [e.id, [
+            timeText(e.happened_at), DEVICE[e.actuator],
+            <Badge variant="light" color={e.is_on ? 'green' : 'gray'} tt="none">{e.is_on ? 'เปิด' : 'ปิด'}</Badge>,
+            reasonText(e),
+          ]])} />
       </Tabs.Panel>
       <Tabs.Panel value="commands">
         <Records empty="ยังไม่มีคำสั่ง" head={['เวลา', 'ผู้สั่ง', 'คำสั่ง', 'สถานะ', 'เหตุผล']}

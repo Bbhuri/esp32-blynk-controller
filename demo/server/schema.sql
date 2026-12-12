@@ -32,6 +32,11 @@ CREATE TABLE IF NOT EXISTS alerts (
   id serial PRIMARY KEY, greenhouse_id int REFERENCES greenhouses, type text, message text,
   created_at timestamptz DEFAULT now(), ack_by int REFERENCES users, ack_at timestamptz
 );
+CREATE TABLE IF NOT EXISTS device_events (   -- พัดลม/ปั๊มเปิดปิดเมื่อไรและเพราะอะไร (รวมที่ตู้ทำเองอัตโนมัติ)
+  id serial PRIMARY KEY, greenhouse_id int REFERENCES greenhouses, actuator text NOT NULL, is_on boolean NOT NULL,
+  reason text NOT NULL, detail text, happened_at timestamptz NOT NULL,
+  UNIQUE (greenhouse_id, actuator, is_on, happened_at)   -- คัดซ้ำตอนส่งย้อนหลัง
+);
 CREATE TABLE IF NOT EXISTS audit_logs (
   id serial PRIMARY KEY, user_id int REFERENCES users, action text, target text, created_at timestamptz DEFAULT now()
 );
