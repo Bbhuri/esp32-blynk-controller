@@ -153,6 +153,30 @@ def run():
     config = get("/config")
     check("ค่าตั้งสลับกันถูกปฏิเสธ", call("/config", "PUT", {**config, "fan_off_temp": 40}, keeper)[0] == 400)
     check("เวลารูปแบบผิดถูกปฏิเสธ", call("/config", "PUT", {**config, "water_times": ["25:00"]}, keeper)[0] == 400)
+    # ค่าตั้งที่แก้ที่ตู้: ใครแก้ล่าสุดชนะ (ส่งแทนตู้ผ่าน MQTT ตรงๆ)
+    import paho.mqtt.client as mqtt
+    bus = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="e2e-config")
+    bus.username_pw_set(os.environ["MQTT_USER"], os.environ["MQTT_PASSWORD"])
+    bus.connect("127.0.0.1", int(os.environ["MQTT_PORT"]))
+    bus.loop_start()
+
+    def from_cabinet(stamp, **changes):
+        bus.publish("gl/gh1/config_state", json.dumps({**config, **changes, "updated_at_ms": stamp}), qos=1).wait_for_publish(5)
+
+    old_stamp = get("/config").get("updated_at_ms", 0)
+    from_cabinet(old_stamp + 10**9, fan_on_temp=37.5)
+    check("ค่าที่ตู้แก้ใหม่กว่า -> เซิร์ฟเวอร์รับ", wait_for(lambda: get("/config")["fan_on_temp"] == 37.5))
+    check("ประวัติบันทึกว่าตู้ควบคุมเป็นคนแก้", wait_for(lambda: any(a["user"] == "ตู้ควบคุม" for a in get("/audit"))))
+    from_cabinet(1, fan_on_temp=39)
+    time.sleep(2)
+    check("ค่าที่ตู้ส่งมาเก่ากว่า -> ถูกทิ้ง", get("/config")["fan_on_temp"] == 37.5)
+    from_cabinet(old_stamp + 2 * 10**9, fan_on_temp=30, fan_off_temp=35)
+    time.sleep(2)
+    check("ค่าจากตู้ที่สลับกัน -> ถูกปฏิเสธ", get("/config")["fan_on_temp"] == 37.5)
+    status, saved = call("/config", "PUT", {**config, "fan_on_temp": 36}, keeper)
+    check("แก้จากเว็บหลังตู้ -> ใหม่กว่าเสมอ", status == 200 and saved["updated_at_ms"] > old_stamp + 10**9, saved)
+    bus.loop_stop()
+
     now = time.localtime(time.time() + 61 - time.localtime().tm_sec)
     call("/config", "PUT", {**config, "water_times": [time.strftime("%H:%M", now)], "water_minutes": 0.1}, keeper)
     check("ถึงเวลารดน้ำ -> ปั๊มเปิดเอง", wait_for(lambda: state()["pump"], 75))

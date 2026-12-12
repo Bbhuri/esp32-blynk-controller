@@ -38,7 +38,43 @@ void Cabinet::queue(const char* topic, const std::string& payload) {
   outbox_.push_back({topic, payload});
 }
 
+void Cabinet::publishConfigState() {
+  const Config& c = control_.config();
+  JsonDocument d;
+  d["fan_on_temp"] = c.fanOnTempC; d["fan_off_temp"] = c.fanOffTempC;
+  d["pump_on_hum"] = c.pumpOnHumidityPct; d["pump_off_hum"] = c.pumpOffHumidityPct;
+  JsonArray times = d["water_times"].to<JsonArray>();
+  for (int i = 0; i < c.waterCount; i++) {
+    char text[8];
+    snprintf(text, sizeof(text), "%02d:%02d", c.waterTimes[i] / 60, c.waterTimes[i] % 60);
+    times.add(text);
+  }
+  d["water_minutes"] = c.waterMinutes; d["max_run_minutes"] = c.maxRunMinutes; d["rest_minutes"] = c.restMinutes;
+  d["updated_at_ms"] = c.updatedAtMs;
+  std::string out;
+  serializeJson(d, out);
+  transport_->publish("config_state", out, false);
+}
+
+bool Cabinet::setLocalConfig(const Config& config, int64_t epochSec) {
+  if (epochSec <= 0) return false;
+  Config c = config;
+  normalizeWaterTimes(c);
+  if (validate(c) != nullptr) return false;
+  uint64_t stamp = (uint64_t)epochSec * 1000;
+  if (stamp <= control_.config().updatedAtMs) stamp = control_.config().updatedAtMs + 1;  // ต้องใหม่กว่าเดิมเสมอ
+  c.updatedAtMs = stamp;
+  control_.setConfig(c);
+  configDirty_ = true;
+  flush();
+  return true;
+}
+
 void Cabinet::flush() {
+  if (configDirty_ && serverOnline_ && transport_->connected()) {
+    publishConfigState();
+    configDirty_ = false;
+  }
   while (!outbox_.empty() && serverOnline_ && transport_->connected()) {
     transport_->publish(outbox_.front().topic.c_str(), outbox_.front().payload, false);
     outbox_.pop_front();
@@ -74,6 +110,10 @@ void Cabinet::handleConfig(const std::string& payload) {
     }
     normalizeWaterTimes(c);
   }
+  // ใครแก้ล่าสุดชนะ: ค่าที่เก่ากว่าของตู้ถูกทิ้ง และบอกเซิร์ฟเวอร์ให้ใช้ค่าของตู้
+  uint64_t stamp = doc["updated_at_ms"].is<uint64_t>() ? doc["updated_at_ms"].as<uint64_t>() : control_.config().updatedAtMs;
+  if (stamp < control_.config().updatedAtMs) { configDirty_ = true; return; }
+  c.updatedAtMs = stamp;
   if (validate(c) == nullptr) control_.setConfig(c);  // ค่าไม่ถูกต้อง: คงค่าเดิม
 }
 

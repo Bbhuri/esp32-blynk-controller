@@ -75,7 +75,7 @@ def current_config():
 
 # ---------- MQTT ----------
 def on_connect(client, *_):
-    for topic in ("telemetry", "state", "ack", "alert", "event"):
+    for topic in ("telemetry", "state", "ack", "alert", "event", "config_state"):
         client.subscribe(BASE + topic, qos=1)
     client.publish(BASE + "server", json.dumps({"online": True}), qos=1, retain=True)
     config = current_config()
@@ -106,6 +106,8 @@ def on_message(client, userdata, message):
                 query("INSERT INTO device_events (greenhouse_id, actuator, is_on, reason, detail, happened_at) "
                       "VALUES (1,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
                       (data["actuator"], bool(data["on"]), str(data["reason"])[:40], str(data.get("detail", ""))[:40], data["time"]))
+        elif topic == "config_state":
+            accept_device_config(client, data)
         elif topic == "alert":
             query("INSERT INTO alerts (greenhouse_id, type, message, created_at) VALUES (1,%s,%s,%s)",
                   (data["type"], data["message"], data["time"]))
@@ -259,13 +261,42 @@ def get_config(user=Depends(current_user)):
     return current_config() or DEFAULTS.model_dump()
 
 
-@app.put("/api/config")
-def put_config(body: Config, user=Depends(keeper)):
+def check_config(body: Config):
     if body.fan_off_temp >= body.fan_on_temp or body.pump_on_hum >= body.pump_off_hum:
         raise HTTPException(400, "ค่าปิดและค่าเปิดสลับกัน")
     if not all(re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", t) for t in body.water_times):
         raise HTTPException(400, "เวลารดน้ำต้องเป็นรูปแบบ HH:MM")
-    config = body.model_dump()
+
+
+def config_stamp(config):
+    return int((config or {}).get("updated_at_ms", 0))
+
+
+def accept_device_config(client, data):
+    """ตู้ส่งค่าตั้งที่แก้ที่หน้าตู้มา: ใครแก้ล่าสุดชนะ (เทียบ updated_at_ms) ค่าที่เก่ากว่าถูกทิ้งและตู้ได้ค่าของเซิร์ฟเวอร์กลับไป"""
+    current = current_config()
+    try:
+        body = Config(**data)
+        check_config(body)
+        stamp = int(data["updated_at_ms"])
+    except (HTTPException, ValueError, TypeError, KeyError) as error:
+        print("config_state ไม่ถูกต้อง:", error)
+        return
+    if stamp <= config_stamp(current):
+        if current and stamp < config_stamp(current):
+            client.publish(BASE + "config", json.dumps(current), qos=1, retain=True)
+        return
+    config = {**body.model_dump(), "updated_at_ms": stamp}
+    query("INSERT INTO control_rules (config, user_id) VALUES (%s,NULL)", (json.dumps(config),))
+    audit(None, "แก้ค่าตั้งที่ตู้", json.dumps(config))
+    client.publish(BASE + "config", json.dumps(config), qos=1, retain=True)
+
+
+@app.put("/api/config")
+def put_config(body: Config, user=Depends(keeper)):
+    check_config(body)
+    stamp = max(int(time.time() * 1000), config_stamp(current_config()) + 1)  # ต้องใหม่กว่าของเดิมเสมอ
+    config = {**body.model_dump(), "updated_at_ms": stamp}
     query("INSERT INTO control_rules (config, user_id) VALUES (%s,%s)", (json.dumps(config), user["id"]))
     audit(user["id"], "แก้ค่าตั้ง", json.dumps(config))
     bus.publish(BASE + "config", json.dumps(config), qos=1, retain=True)
@@ -293,8 +324,8 @@ def list_events(user=Depends(current_user)):
 
 @app.get("/api/audit")
 def list_audit(user=Depends(current_user)):
-    return query("SELECT a.created_at, u.name AS user, a.action, a.target FROM audit_logs a "
-                 "JOIN users u ON u.id=a.user_id ORDER BY a.id DESC LIMIT 50")
+    return query("SELECT a.created_at, COALESCE(u.name, 'ตู้ควบคุม') AS user, a.action, a.target FROM audit_logs a "
+                 "LEFT JOIN users u ON u.id=a.user_id ORDER BY a.id DESC LIMIT 50")
 
 
 class NewUser(BaseModel):
