@@ -23,7 +23,13 @@ fi
 docker compose up -d --wait
 (cd web && { [ -d node_modules ] || npm install; } && npm run build)
 
-(cd simulator && exec ../.venv/bin/python device_sim.py) &
+# ตู้ของ demo: ค่าเริ่มต้นคือโค้ด C++ ชุดเดียวกับบอร์ด (CABINET=py ใช้ตัวจำลอง Python แทน)
+SIM_SCRIPT=device_sim.py
+if [ "${CABINET:-cpp}" = cpp ]; then
+  if ../host/build.sh; then SIM_SCRIPT=vcab_bridge.py
+  else echo "คอมไพล์ตู้ C++ ไม่ได้ ใช้ตัวจำลอง Python แทน"; fi
+fi
+(cd simulator && exec ../.venv/bin/python "$SIM_SCRIPT") &
 SIM=$!
 trap 'kill $SIM 2>/dev/null' EXIT
 echo "เปิดหน้าเว็บที่ http://localhost:8000  (ผู้ใช้ keeper หรือ admin รหัสอยู่ใน demo/.env)"
