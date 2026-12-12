@@ -28,7 +28,8 @@ def start_server():
 
 
 def start_sim():
-    processes["sim"] = subprocess.Popen([str(DEMO / ".venv/bin/python"), "device_sim.py"], cwd=DEMO / "simulator")
+    script = "vcab_bridge.py" if os.environ.get("CABINET") == "cpp" else "device_sim.py"  # cpp = โค้ด C++ ชุดเดียวกับบอร์ด
+    processes["sim"] = subprocess.Popen([str(DEMO / ".venv/bin/python"), script], cwd=DEMO / "simulator")
 
 
 def stop(name):
