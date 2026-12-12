@@ -177,6 +177,7 @@ def login(body: Login):
 def get_state(user=Depends(current_user)):
     online = time.time() - state["received"] < 8
     return {"online": online, "state": state["data"],
+            "server_time": datetime.now().astimezone().isoformat(timespec="seconds"),
             "open_alerts": query("SELECT count(*) AS n FROM alerts WHERE ack_at IS NULL", one=True)["n"]}
 
 

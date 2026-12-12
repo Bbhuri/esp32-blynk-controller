@@ -5,7 +5,7 @@ import {
 } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import {
-  IconDownload, IconDroplet, IconHandStop, IconPropeller, IconSpray, IconTemperature,
+  IconClock, IconDownload, IconDroplet, IconHandStop, IconPropeller, IconSpray, IconTemperature,
 } from '@tabler/icons-react';
 import { api, session, timeText } from './api.js';
 import Chart from './Chart.jsx';
@@ -47,6 +47,51 @@ function Tile({ icon: Icon, color, label, value, note }) {
       </Group>
       <Text fz={{ base: 24, sm: 30 }} fw={700} mt={6} className="tabular">{value}</Text>
       <Text size="xs" c="dimmed">{note}</Text>
+    </Card>
+  );
+}
+
+/** เวลาตามนาฬิกาที่ ISO บอก (ใช้เขตเวลาในสตริงนั้น ไม่ใช่ของเบราว์เซอร์) เดินต่อเองระหว่างรอข้อมูลรอบใหม่ */
+function wallClock(iso, elapsedMs) {
+  const offset = /([+-])(\d\d):(\d\d)$/.exec(iso);
+  const minutes = offset ? (offset[1] === '-' ? -1 : 1) * (Number(offset[2]) * 60 + Number(offset[3])) : 0;
+  return new Date(Date.parse(iso) + elapsedMs + minutes * 60000)
+    .toLocaleString('th-TH', { timeZone: 'UTC', dateStyle: 'short', timeStyle: 'medium' });
+}
+
+/** เวลาของตู้เทียบกับเซิร์ฟเวอร์ ใช้ดูว่านาฬิกาตู้ตรงไหม (เวลารดน้ำอ้างอิงนาฬิกาตู้) */
+function Clocks({ live }) {
+  const [, redraw] = useState(0);
+  const fetched = useRef(Date.now());
+  useEffect(() => { fetched.current = Date.now(); }, [live]);
+  useEffect(() => { const t = setInterval(() => redraw((n) => n + 1), 1000); return () => clearInterval(t); }, []);
+  const elapsed = Date.now() - fetched.current;
+  const board = live.state?.time;
+  const server = live.server_time;
+  const drift = board && server && live.online
+    ? Math.round((Date.parse(board) + elapsed - (Date.parse(server) + elapsed)) / 1000) : null;
+  const rows = [
+    ['เวลาของตู้ควบคุม', board ? wallClock(board, live.online ? elapsed : 0) : 'ยังไม่ได้ตั้งเวลา', !live.online && board ? 'ตู้ออฟไลน์ แสดงเวลาล่าสุดที่ได้รับ' : null],
+    ['เวลาของเซิร์ฟเวอร์', server ? wallClock(server, elapsed) : '—', null],
+  ];
+  return (
+    <Card withBorder padding="md">
+      <Group gap="xs" mb={6}>
+        <ThemeIcon variant="light" color="grape" size="lg"><IconClock size={20} /></ThemeIcon>
+        <Text size="sm" c="dimmed">เวลา</Text>
+        {drift != null && Math.abs(drift) > 60 && (
+          <Badge color="orange" variant="light" tt="none">ตู้ต่างจากเซิร์ฟเวอร์ {Math.abs(drift)} วินาที</Badge>
+        )}
+      </Group>
+      <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
+        {rows.map(([label, value, note]) => (
+          <div key={label}>
+            <Text size="xs" c="dimmed">{label}</Text>
+            <Text fw={600} className="tabular">{value}</Text>
+            {note && <Text size="xs" c="dimmed">{note}</Text>}
+          </div>
+        ))}
+      </SimpleGrid>
     </Card>
   );
 }
@@ -248,6 +293,7 @@ export function Dashboard({ live, role, onState }) {
           value={s.pump ? 'เปิด' : 'ปิด'}
           note={s.locked_seconds > 0 ? `พักอีก ${Math.ceil(s.locked_seconds / 60)} นาที` : modeOf('pump')} />
       </SimpleGrid>
+      <Clocks live={live} />
       {role === 'keeper' && <Controls s={s} online={live.online} onState={onState} />}
       {role === 'keeper' && s.sim && <Simulator sim={s.sim} />}
       <Readings />
