@@ -70,7 +70,8 @@ def init_db():
 
 def current_config():
     row = query("SELECT config FROM control_rules ORDER BY id DESC LIMIT 1", one=True)
-    return row["config"] if row else None
+    # ค่าตั้งที่บันทึกไว้ก่อนมีช่องใหม่ จะได้ค่าเริ่มต้นของช่องนั้น
+    return {**DEFAULTS.model_dump(), **row["config"]} if row else None
 
 
 # ---------- MQTT ----------
@@ -208,7 +209,7 @@ def export_csv(user=Depends(current_user)):
 class Command(BaseModel):
     actuator: str = Field(pattern="^(fan|pump|estop)$")
     action: str = Field(pattern="^(on|off|auto)$")
-    duration_s: int = Field(default=300, ge=10, le=3600)
+    duration_s: int | None = Field(default=None, ge=10, le=7200)  # ไม่ส่งมา = ใช้ manual_minutes ในค่าตั้ง
 
 
 @app.post("/api/commands")
@@ -216,14 +217,15 @@ def send_command(body: Command, user=Depends(keeper)):
     if not (bus.is_connected() and time.time() - state["received"] < 8):
         raise HTTPException(503, "ตู้ควบคุมออฟไลน์")
     command_id, expires = uuid.uuid4(), time.time() + 30
+    duration_s = body.duration_s or (current_config() or DEFAULTS.model_dump())["manual_minutes"] * 60
     query("INSERT INTO commands (id, user_id, actuator_id, action, duration_s, expires_at) VALUES (%s,%s,%s,%s,%s,to_timestamp(%s))",
-          (command_id, user["id"], body.actuator, body.action, body.duration_s, expires))
+          (command_id, user["id"], body.actuator, body.action, duration_s, expires))
     audit(user["id"], "สั่งงาน", f"{body.actuator} {body.action}")
     # รอผลจากตู้แล้วตอบกลับในคำขอเดียว หน้าเว็บจึงไม่ต้องวนถามเอง
     answered = waiting[str(command_id)] = threading.Event()
     try:
         bus.publish(BASE + "command", json.dumps({"command_id": str(command_id), "actuator": body.actuator,
-                    "action": body.action, "duration_s": body.duration_s, "expires_at": expires}), qos=1)
+                    "action": body.action, "duration_s": duration_s, "expires_at": expires}), qos=1)
         answered.wait(ACK_TIMEOUT_S)
     finally:
         waiting.pop(str(command_id), None)
@@ -251,6 +253,11 @@ class Config(BaseModel):
     water_minutes: float = Field(gt=0, le=120)
     max_run_minutes: float = Field(gt=0, le=120)
     rest_minutes: float = Field(ge=0, le=720)
+    # รอบเวลาของตู้ (ค่าของจริง 10/60 วินาที ชุด demo ตั้ง DEFAULT_CHECK_SECONDS/DEFAULT_RECORD_SECONDS ให้สั้นลง)
+    check_seconds: int = Field(default=int(os.environ.get("DEFAULT_CHECK_SECONDS", 10)), ge=2, le=60)
+    record_seconds: int = Field(default=int(os.environ.get("DEFAULT_RECORD_SECONDS", 60)), ge=5, le=3600)
+    manual_minutes: int = Field(default=5, ge=1, le=120)
+    lost_rounds: int = Field(default=3, ge=1, le=10)
 
 
 DEFAULTS = Config(fan_on_temp=36, fan_off_temp=33, pump_on_hum=35, pump_off_hum=40, water_times=["07:00", "16:00"],
@@ -263,6 +270,8 @@ def get_config(user=Depends(current_user)):
 
 
 def check_config(body: Config):
+    if body.record_seconds < body.check_seconds:
+        raise HTTPException(400, "รอบบันทึกต้องไม่ถี่กว่ารอบอ่านเซนเซอร์")
     if body.fan_off_temp >= body.fan_on_temp or body.pump_on_hum >= body.pump_off_hum:
         raise HTTPException(400, "ค่าปิดและค่าเปิดสลับกัน")
     if not all(re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", t) for t in body.water_times):

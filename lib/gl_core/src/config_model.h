@@ -17,10 +17,15 @@ struct Config {
   float waterMinutes;
   float maxRunMinutes;
   float restMinutes;
+  uint16_t checkSeconds;             // อ่านเซนเซอร์ทุกกี่วินาที (กฎตัดสินทุก 1 วินาทีเสมอ)
+  uint16_t recordSeconds;            // บันทึกค่าเซนเซอร์ทุกกี่วินาที
+  uint16_t manualMinutes;            // คำสั่งจากผู้ใช้มีผลกี่นาที (เซิร์ฟเวอร์ใส่ลงในคำสั่ง)
+  uint16_t lostRounds;               // อ่านไม่ได้กี่รอบติดจึงถือว่าเซนเซอร์เสีย
   uint64_t updatedAtMs;              // เวลา (epoch ms) ที่แก้ล่าสุด ใช้ตัดสินว่าใครแก้ล่าสุด 0 = ค่าเริ่มต้น
 };
 
 Config defaultConfig();
+bool sameConfig(const Config& a, const Config& b);  // เทียบทีละช่อง (ไม่เทียบไบต์ว่างในโครงสร้าง)
 
 // ตรวจกฎเดียวกับเซิร์ฟเวอร์ คืน nullptr ถ้าผ่าน ไม่งั้นคืนข้อความสาเหตุ
 const char* validate(const Config& config);

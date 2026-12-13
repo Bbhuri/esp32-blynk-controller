@@ -27,22 +27,21 @@ struct SensorSample {
   float humidityPct;
 };
 
-struct Timing {
-  uint32_t telemetryMs = 60000;  // บันทึกค่าเซนเซอร์ทุกกี่ ms (demo ใช้ 5000)
-  size_t outboxMax = 360;        // จำนวนข้อความที่เก็บได้ตอนเน็ตหลุด
-  int lostPolls = 3;             // อ่านเซนเซอร์ไม่ได้กี่รอบติดจึงถือว่าเสีย
-  uint32_t commandDefaultMs = 300000;
-};
+// เซิร์ฟเวอร์นับว่าตู้ออฟไลน์เมื่อไม่ได้ state เกิน 8 วินาที จึงต้องส่งถี่กว่านั้นเสมอ ไม่ให้ผู้ใช้ตั้งเอง
+constexpr uint32_t kStateIntervalMs = 3000;
 
 class Cabinet {
  public:
-  Cabinet(Transport* transport, const Timing& timing = Timing());
+  explicit Cabinet(Transport* transport, size_t outboxMax = 360, const Config& config = defaultConfig());
 
   // ข้อความที่ตู้ต้องรับ topic คือส่วนหลัง "gl/gh1/" (command, config, server)
   void onMessage(const std::string& topic, const std::string& payload, uint64_t nowMs, int64_t epochSec,
                  int tzOffsetMin);
 
-  // เรียกทุกรอบอ่านเซนเซอร์ (epochSec <= 0 = นาฬิกายังไม่ตรง)
+  // เรียกบ่อยๆ (อย่างน้อยทุก 1 วินาที): ตัดสินตามกฎจากค่าเซนเซอร์ล่าสุด และส่ง state เมื่อถึงรอบ
+  void run(uint64_t nowMs, int64_t epochSec, int tzOffsetMin);
+
+  // เรียกทุกรอบอ่านเซนเซอร์ ทุก config().checkSeconds (epochSec <= 0 = นาฬิกายังไม่ตรง)
   void tick(uint64_t nowMs, int64_t epochSec, int tzOffsetMin, const SensorSample* samples, int count);
 
   // ข้อความ JSON ดิบที่ต้องแนบใน state เป็นคีย์ "sim" (เฉพาะตู้เสมือน) ว่าง = ไม่แนบ
@@ -70,7 +69,9 @@ class Cabinet {
   static std::string isoTime(int64_t epochSec, int tz);
 
   Transport* transport_;
-  Timing timing_;
+  size_t outboxMax_;
+  uint64_t lastStateMs_ = 0;
+  bool polled_ = false;  // อ่านเซนเซอร์ครบรอบแรกแล้วหรือยัง ก่อนหน้านั้นยังไม่ตัดสินอะไร
   Control control_;
   std::deque<Queued> outbox_;
   std::deque<std::string> seenCommands_;

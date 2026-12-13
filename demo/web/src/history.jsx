@@ -16,7 +16,8 @@ function detailText(target) {
   }
   const c = JSON.parse(target);
   return `รดน้ำ ${c.water_times.join(', ') || 'ปิด'} ครั้งละ ${c.water_minutes} นาที · พัดลม ${c.fan_on_temp}/${c.fan_off_temp} °C · `
-    + `ปั๊ม ${c.pump_on_hum}/${c.pump_off_hum} %RH · สูงสุด ${c.max_run_minutes} นาที พัก ${c.rest_minutes} นาที`;
+    + `ปั๊ม ${c.pump_on_hum}/${c.pump_off_hum} %RH · สูงสุด ${c.max_run_minutes} นาที พัก ${c.rest_minutes} นาที`
+    + (c.check_seconds ? ` · อ่านทุก ${c.check_seconds} วิ บันทึกทุก ${c.record_seconds} วิ · คำสั่งมีผล ${c.manual_minutes} นาที` : '');
 }
 
 /** รหัสเหตุผลจากตู้ -> ข้อความ (ตู้ส่งเป็นรหัส ภาษาไทยอยู่ที่หน้าเว็บ) */

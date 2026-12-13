@@ -32,6 +32,10 @@ const RULES = {
   water_minutes: (v) => between(0, 120)(v) || (v > 0 ? null : 'ต้องมากกว่า 0'),
   max_run_minutes: (v) => between(0, 120)(v) || (v > 0 ? null : 'ต้องมากกว่า 0'),
   rest_minutes: between(0, 720),
+  check_seconds: between(2, 60),
+  record_seconds: (v, all) => between(5, 3600)(v) || (v >= all.check_seconds ? null : 'ต้องไม่ถี่กว่ารอบอ่านเซนเซอร์'),
+  manual_minutes: between(1, 120),
+  lost_rounds: between(1, 10),
 };
 
 // เก็บเวลาแต่ละแถวพร้อม key ของตัวเอง ลบแถวกลางแล้วช่องอื่นไม่สลับค่า
@@ -61,6 +65,11 @@ function Summary({ v }) {
           {times.length ? `รดน้ำเวลา ${times.join(', ')} น. ครั้งละ ${n(v.water_minutes)} นาที` : 'ไม่รดน้ำตามเวลา'}
         </List.Item>
         <List.Item>ปั๊มทำงานต่อเนื่องได้ไม่เกิน {n(v.max_run_minutes)} นาที เมื่อถูกตัดจะพัก {n(v.rest_minutes)} นาที</List.Item>
+        <List.Item>
+          อ่านเซนเซอร์ทุก {n(v.check_seconds)} วินาที บันทึกทุก {n(v.record_seconds)} วินาที
+          อ่านไม่ได้ {n(v.lost_rounds)} รอบ (ราว {n(v.check_seconds * v.lost_rounds || undefined)} วินาที) ถือว่าเซนเซอร์เสีย
+        </List.Item>
+        <List.Item>กดเปิด/ปิดเอง ค้างไว้ {n(v.manual_minutes)} นาที แล้วกลับเป็นอัตโนมัติ</List.Item>
       </List>
     </Alert>
   );
@@ -159,6 +168,12 @@ export function Settings({ role }) {
             </div>
             {number('water_minutes', { label: 'รดครั้งละ', suffix: ' นาที', placeholder: 'เช่น 5', description: 'ตัวอย่าง: 5 (ไม่เกิน 120)' })}
             {cut && <Text size="sm" c="orange.8">รดนานกว่าเวลาตัดปั๊ม ปั๊มจะหยุดก่อนครบที่ {v.max_run_minutes} นาที</Text>}
+          </Section>
+          <Section title="รอบเวลาของตู้" hint="ตู้ตัดสินตามกฎทุก 1 วินาทีเสมอ ค่าเหล่านี้กำหนดว่าอ่านและบันทึกบ่อยแค่ไหน">
+            {number('check_seconds', { label: 'อ่านเซนเซอร์ทุก', suffix: ' วินาที', allowDecimal: false, description: 'กรอกได้ 2–60' })}
+            {number('record_seconds', { label: 'บันทึกค่าลงฐานข้อมูลทุก', suffix: ' วินาที', allowDecimal: false, description: 'กรอกได้ 5–3600 ถี่มากจะเปลืองพื้นที่' })}
+            {number('lost_rounds', { label: 'ถือว่าเซนเซอร์เสียเมื่ออ่านไม่ได้ติดกัน', suffix: ' รอบ', allowDecimal: false, description: 'ตัวอย่าง: 3 (กรอกได้ 1–10)' })}
+            {number('manual_minutes', { label: 'กดเปิด/ปิดเองแล้ว ค้างไว้นาน', suffix: ' นาที', allowDecimal: false, description: 'ครบเวลาแล้วพัดลม/ปั๊มกลับไปทำงานอัตโนมัติ (กรอกได้ 1–120)' })}
           </Section>
           <Section title="ความปลอดภัยของปั๊ม" hint="กันปั๊มทำงานนานเกินไป">
             {number('max_run_minutes', { label: 'ทำงานต่อเนื่องได้สูงสุด', suffix: ' นาที', placeholder: 'เช่น 10', description: 'ตัวอย่าง: 10 ครบแล้วตัดทันที (ไม่เกิน 120)' })}

@@ -17,6 +17,7 @@ namespace {
 
 gl::Cabinet* cabinet_ = nullptr;
 uint32_t lastPollMs_ = 0;
+uint32_t lastRunMs_ = 0;
 bool hasPolled_ = false;
 bool savedEstop_ = false;
 bool savedResting_ = false;
@@ -48,11 +49,7 @@ void persistChanges(uint64_t now) {
 
 void begin() {
   settings::load();
-  gl::Timing timing;
-  timing.telemetryMs = 60000;
-  timing.outboxMax = 120;
-  cabinet_ = new gl::Cabinet(mqtt_link::transport(), timing);
-  cabinet_->control().setConfig(settings::config());
+  cabinet_ = new gl::Cabinet(mqtt_link::transport(), 120, settings::config());
 
   settings::Runtime saved = settings::loadRuntime();
   if (saved.estop) cabinet_->control().setEstop(true);          // หยุดฉุกเฉินต้องยังอยู่หลังไฟกลับ
@@ -81,7 +78,17 @@ void handleMessages() {
 void update() {
   handleMessages();
   uint32_t now = millis();
-  if (hasPolled_ && now - lastPollMs_ < config::kSensorPollIntervalMs) return;
+  if (hasPolled_ && now - lastPollMs_ < cabinet_->control().config().checkSeconds * 1000UL) {
+    // ระหว่างรอบอ่านเซนเซอร์: ตัดสินตามกฎทุก 1 วินาที (ตัดปั๊ม เวลารดน้ำ คำสั่งหมดอายุ) และส่ง state ตามรอบ
+    if (now - lastRunMs_ >= 1000) {
+      lastRunMs_ = now;
+      uint64_t t = nowMs();
+      cabinet_->run(t, time_sync::epochSec(), time_sync::kTzOffsetMin);
+      applyOutputs();
+      persistChanges(t);
+    }
+    return;
+  }
   hasPolled_ = true;
   lastPollMs_ = now;
 

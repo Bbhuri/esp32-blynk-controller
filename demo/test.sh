@@ -8,6 +8,7 @@ docker compose -f tests/compose.yml up -d --wait
 trap 'docker compose -f tests/compose.yml stop' EXIT
 (cd web && npm run build)
 export CABINET="${CABINET:-cpp}"
+export DEFAULT_CHECK_SECONDS=2 DEFAULT_RECORD_SECONDS=5
 SIM_SCRIPT=device_sim.py
 if [ "$CABINET" = cpp ]; then
   ../host/build.sh

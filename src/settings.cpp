@@ -36,6 +36,10 @@ void load() {
       c.waterTimes[i] = prefs.getUShort(key, 0);
     }
   }
+  c.checkSeconds = prefs.getUShort("checkS", d.checkSeconds);
+  c.recordSeconds = prefs.getUShort("recordS", d.recordSeconds);
+  c.manualMinutes = prefs.getUShort("manualM", d.manualMinutes);
+  c.lostRounds = prefs.getUShort("lostN", d.lostRounds);
   c.updatedAtMs = prefs.getULong64("stamp", 0);
   prefs.end();
   config_ = (gl::validate(c) == nullptr) ? c : d;  // ค่าในแฟลชเพี้ยน -> กลับไปค่าเริ่มต้น
@@ -60,7 +64,7 @@ gl::Config withThresholds(const gl::Config& base, const Settings& s) {
 }
 
 void save(const gl::Config& c) {
-  if (memcmp(&c, &config_, sizeof(c)) == 0) return;  // ไม่เปลี่ยน ไม่เขียนแฟลช (ถนอมอายุ)
+  if (gl::sameConfig(c, config_)) return;  // ไม่เปลี่ยน ไม่เขียนแฟลช (ถนอมอายุ)
   config_ = c;
   refreshView();
   Preferences prefs;
@@ -77,6 +81,10 @@ void save(const gl::Config& c) {
     char key[4] = {'w', (char)('0' + i), 0, 0};
     prefs.putUShort(key, c.waterTimes[i]);
   }
+  prefs.putUShort("checkS", c.checkSeconds);
+  prefs.putUShort("recordS", c.recordSeconds);
+  prefs.putUShort("manualM", c.manualMinutes);
+  prefs.putUShort("lostN", c.lostRounds);
   prefs.putULong64("stamp", c.updatedAtMs);
   prefs.end();
 }

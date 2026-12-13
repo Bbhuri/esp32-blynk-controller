@@ -121,7 +121,7 @@ def main():
     seq, last_sent = int(time.time()), 0.0
     while True:
         tick(client)
-        if time.time() - last_sent >= TELEMETRY_S:
+        if time.time() - last_sent >= controller.config.get("record_seconds", TELEMETRY_S):
             last_sent = time.time()
             for r in last_readings:
                 seq += 1

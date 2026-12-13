@@ -22,7 +22,8 @@ enum class Screen { Main, Live, Status, Edit };
 // ช่องที่แก้ได้ทั้งหมด: เกณฑ์ 4 ค่า, เวลารดน้ำ/ปั๊ม 3 ค่า, เวลารดน้ำ 6 ช่อง (เลื่อนดูทีละ 4 บรรทัด)
 enum Field : uint8_t {
   kFanOff, kFanOn, kPumpOn, kPumpOff, kWaterMin, kMaxRun, kRest,
-  kTime0, kTime1, kTime2, kTime3, kTime4, kTime5, kFieldCount
+  kTime0, kTime1, kTime2, kTime3, kTime4, kTime5,
+  kCheckSec, kRecordSec, kManualMin, kLostRounds, kFieldCount
 };
 
 Screen screen_ = Screen::Main;
@@ -77,8 +78,20 @@ float* floatField(uint8_t f) {
   }
 }
 
+uint16_t* countField(uint8_t f) {
+  switch (f) {
+    case kCheckSec: return &draft_.checkSeconds;
+    case kRecordSec: return &draft_.recordSeconds;
+    case kManualMin: return &draft_.manualMinutes;
+    default: return &draft_.lostRounds;
+  }
+}
+
 void formatValue(uint8_t f, char* out, size_t size) {
-  if (f >= kTime0) {
+  if (f >= kCheckSec) {
+    const char* unit = f <= kRecordSec ? "sec" : f == kManualMin ? "min" : "x";
+    snprintf(out, size, "%u %s", (unsigned)*countField(f), unit);
+  } else if (f >= kTime0) {
     int16_t m = draftTimes_[f - kTime0];
     if (m < 0) snprintf(out, size, "--:--");
     else snprintf(out, size, "%02d:%02d", m / 60, m % 60);
@@ -90,7 +103,11 @@ void formatValue(uint8_t f, char* out, size_t size) {
 }
 
 void stepField(uint8_t f, int direction) {
-  if (f >= kTime0) {
+  if (f >= kCheckSec) {
+    int step = f == kRecordSec ? 5 : 1;
+    int next = (int)*countField(f) + direction * step;
+    *countField(f) = (uint16_t)(next < 1 ? 1 : next > 3600 ? 3600 : next);
+  } else if (f >= kTime0) {
     int16_t& m = draftTimes_[f - kTime0];
     if (m < 0) m = direction > 0 ? 6 * 60 : 23 * 60 + 45;  // จากปิด: เริ่มที่ 06:00 หรือ 23:45
     else {
@@ -175,13 +192,14 @@ void drawEdit() {
   if (millis() < invalidMessageUntilMs_) {
     lcd_display::printLine(0, "Invalid values!");
     lcd_display::printLine(1, "Off must be < On");
-    lcd_display::printLine(2, "Max 120 min, rest");
-    lcd_display::printLine(3, "0-720 min");
+    lcd_display::printLine(2, "Read 2-60 sec");
+    lcd_display::printLine(3, "Record >= read");
     return;
   }
   static const char* const kNames[kFieldCount] = {"FanOff T <", "FanOn  T >", "PumpOn H <", "PumpOff H>", "Water dur",
                                                   "MaxRun",     "Rest",       "Water 1",    "Water 2",    "Water 3",
-                                                  "Water 4",    "Water 5",    "Water 6"};
+                                                  "Water 4",    "Water 5",    "Water 6",    "Read every",
+                                                  "Record",     "Manual",     "Lost after"};
   uint8_t top = editField_ < 3 ? 0 : editField_ - 3;  // เลื่อนหน้าต่าง 4 บรรทัดตามเคอร์เซอร์
   char value[16], line[40];
   for (uint8_t row = 0; row < 4; row++) {

@@ -56,12 +56,12 @@ int tzOffsetMin(time_t t) {
 
 int main() {
   StdoutTransport transport;
-  Timing timing;
-  timing.telemetryMs = getenv("VCAB_TELEMETRY_MS") ? atoi(getenv("VCAB_TELEMETRY_MS")) : 5000;
-  timing.outboxMax = 30 * 60 * 1000 / timing.telemetryMs * 3;
-  uint32_t tickMs = getenv("VCAB_TICK_MS") ? atoi(getenv("VCAB_TICK_MS")) : 2000;
+  // demo ใช้รอบสั้นกว่าของจริง (อ่าน 2 วินาที บันทึก 5 วินาที) เซิร์ฟเวอร์ส่งค่าตั้งมาทับได้
+  Config config = defaultConfig();
+  config.checkSeconds = getenv("DEFAULT_CHECK_SECONDS") ? atoi(getenv("DEFAULT_CHECK_SECONDS")) : 2;
+  config.recordSeconds = getenv("DEFAULT_RECORD_SECONDS") ? atoi(getenv("DEFAULT_RECORD_SECONDS")) : 5;
   srand((unsigned)time(nullptr));
-  Cabinet cabinet(&transport, timing);
+  Cabinet cabinet(&transport, 30 * 60 / 5 * 3, config);  // คิว 30 นาทีที่รอบบันทึก 5 วินาที
   cabinet.setSimJson(weatherJson());
 
   auto sample = [&](SensorSample* out) {
@@ -78,14 +78,21 @@ int main() {
     cabinet.tick(nowMs(), (int64_t)t, tzOffsetMin(t), s, 3);
   };
 
-  uint64_t nextTick = 0;
+  uint64_t lastRead = 0;
+  bool hasRead = false;
   std::string buffer;
   while (true) {
     uint64_t now = nowMs();
-    if (now >= nextTick) { tick(); nextTick = now + tickMs; }
+    if (!hasRead || now - lastRead >= cabinet.control().config().checkSeconds * 1000ULL) {
+      hasRead = true;
+      lastRead = now;
+      tick();
+    } else {
+      time_t t = time(nullptr);
+      cabinet.run(now, (int64_t)t, tzOffsetMin(t));
+    }
     struct pollfd pfd = {STDIN_FILENO, POLLIN, 0};
-    int wait = (int)(nextTick - nowMs());
-    if (poll(&pfd, 1, wait < 0 ? 0 : wait) > 0) {
+    if (poll(&pfd, 1, 500) > 0) {
       char chunk[4096];
       ssize_t n = read(STDIN_FILENO, chunk, sizeof(chunk));
       if (n <= 0) return 0;  // bridge ปิด -> ตู้ดับ

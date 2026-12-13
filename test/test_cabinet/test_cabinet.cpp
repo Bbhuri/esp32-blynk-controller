@@ -63,6 +63,61 @@ void test_local_edit_without_clock_still_applies() {
   TEST_ASSERT_EQUAL_UINT64(5001, c.control().config().updatedAtMs);
 }
 
+static SensorSample good(float temp, float hum) { return {1, true, temp, hum}; }
+static const SensorSample kBad = {1, false, 0, 0};
+
+void test_state_heartbeat_is_faster_than_server_timeout() {
+  Fake t; Cabinet c(&t);  // รอบอ่านเซนเซอร์ค่าเริ่มต้น 10 วินาที
+  SensorSample s = good(30, 50);
+  c.tick(0, kEpoch, 420, &s, 1);
+  for (uint64_t ms = 500; ms <= 10000; ms += 500) c.run(ms, kEpoch + ms / 1000, 420);
+  TEST_ASSERT_EQUAL(4, t.count("state"));  // ตอนอ่าน + วินาทีที่ 3, 6, 9
+}
+
+void test_nothing_is_decided_before_the_first_reading() {
+  Fake t; Cabinet c(&t);
+  c.onMessage("server", R"({"online":true})", 0, kEpoch, 420);
+  c.run(5000, kEpoch, 420);
+  TEST_ASSERT_EQUAL(0, t.count("state"));
+  TEST_ASSERT_EQUAL(0, t.count("alert"));
+}
+
+void test_rules_run_between_sensor_readings() {
+  Fake t; Cabinet c(&t);
+  SensorSample s = good(30, 20);
+  c.tick(0, kEpoch, 420, &s, 1);
+  TEST_ASSERT_TRUE(c.control().pump());
+  c.run(600000, kEpoch + 600, 420);  // ครบเวลาสูงสุดระหว่างรอบอ่าน ต้องตัดทันที
+  TEST_ASSERT_FALSE(c.control().pump());
+}
+
+void test_timing_settings_come_from_config() {
+  Fake t; Cabinet c(&t);
+  c.onMessage("config", R"({"check_seconds":20,"record_seconds":30,"manual_minutes":2,"lost_rounds":1,"updated_at_ms":9})", 0, kEpoch, 420);
+  TEST_ASSERT_EQUAL(20, c.control().config().checkSeconds);
+  c.onMessage("server", R"({"online":true})", 0, kEpoch, 420);
+  SensorSample s = good(30, 50);
+  c.tick(0, kEpoch, 420, &s, 1);
+  c.tick(20000, kEpoch + 20, 420, &s, 1);
+  TEST_ASSERT_EQUAL(1, t.count("telemetry"));  // ยังไม่ครบ 30 วินาที
+  c.tick(40000, kEpoch + 40, 420, &s, 1);
+  TEST_ASSERT_EQUAL(2, t.count("telemetry"));
+  c.onMessage("command", R"({"command_id":"m1","actuator":"fan","action":"on","expires_at":1800000100})", 40000, kEpoch, 420);
+  c.run(40000 + 119000, kEpoch + 159, 420);
+  TEST_ASSERT_TRUE(c.control().hasManual(kFan));
+  c.run(40000 + 121000, kEpoch + 161, 420);
+  TEST_ASSERT_FALSE(c.control().hasManual(kFan));  // หมดอายุตาม manual_minutes
+  SensorSample bad = kBad;
+  c.tick(180000, kEpoch + 180, 420, &bad, 1);
+  TEST_ASSERT_TRUE(c.control().sensorsLost());  // lost_rounds = 1
+}
+
+void test_bad_timing_settings_are_rejected() {
+  Fake t; Cabinet c(&t);
+  c.onMessage("config", R"({"check_seconds":30,"record_seconds":10,"updated_at_ms":9})", 0, kEpoch, 420);
+  TEST_ASSERT_EQUAL(10, c.control().config().checkSeconds);
+}
+
 void test_command_flow_and_dedupe() {
   Fake t; Cabinet c(&t);
   const char* cmd = R"({"command_id":"a1","actuator":"fan","action":"on","duration_s":60,"expires_at":1800000100})";
@@ -83,6 +138,11 @@ int main(int, char**) {
   RUN_TEST(test_invalid_config_is_rejected);
   RUN_TEST(test_local_edit_is_sent_once_server_online);
   RUN_TEST(test_local_edit_without_clock_still_applies);
+  RUN_TEST(test_state_heartbeat_is_faster_than_server_timeout);
+  RUN_TEST(test_nothing_is_decided_before_the_first_reading);
+  RUN_TEST(test_rules_run_between_sensor_readings);
+  RUN_TEST(test_timing_settings_come_from_config);
+  RUN_TEST(test_bad_timing_settings_are_rejected);
   RUN_TEST(test_command_flow_and_dedupe);
   return UNITY_END();
 }

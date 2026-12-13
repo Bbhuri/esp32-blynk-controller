@@ -98,6 +98,8 @@ function Clocks({ live }) {
 
 /** สั่งพัดลมและปั๊ม ปุ่มที่ทึบคือโหมดที่ใช้อยู่ตอนนี้ */
 function Controls({ s, online, onState }) {
+  const [config] = usePoll('/config', 10000);
+  const manualMinutes = config?.manual_minutes ?? '…';
   const [busy, setBusy] = useState(null);
   const [confirm, setConfirm] = useState(false);
 
@@ -112,7 +114,7 @@ function Controls({ s, online, onState }) {
     notifications.show({ id, loading: true, autoClose: false, title: 'กำลังส่งคำสั่ง', message: name });
     try {
       // เซิร์ฟเวอร์รอตู้ตอบก่อน แล้วส่งผลกับสถานะใหม่กลับมาในคำขอเดียว
-      const result = await api('/commands', { method: 'POST', body: { actuator, action, duration_s: 300 } });
+      const result = await api('/commands', { method: 'POST', body: { actuator, action } });
       if (result.state) onState(result.state);
       return finish(result.status === 'done', result.status === 'done' ? name : `${name}: ${result.reason}`);
     } catch (error) {
@@ -127,7 +129,7 @@ function Controls({ s, online, onState }) {
   return (
     <Card withBorder padding="md">
       <Title order={4}>สั่งงาน</Title>
-      <Text size="sm" c="dimmed" mb="md">เปิดหรือปิดเองจะมีผล 5 นาที แล้วกลับเป็นอัตโนมัติ</Text>
+      <Text size="sm" c="dimmed" mb="md">เปิดหรือปิดเองจะมีผล {manualMinutes} นาที แล้วกลับเป็นอัตโนมัติ (แก้ได้ที่หน้าตั้งค่า)</Text>
       <SimpleGrid cols={{ base: 1, md: 2 }} spacing="md">
         {['fan', 'pump'].map((device) => {
           const mode = s.manual?.includes(device) ? (s[device] ? 'on' : 'off') : 'auto';

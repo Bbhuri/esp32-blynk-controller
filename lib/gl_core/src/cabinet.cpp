@@ -18,7 +18,8 @@ float medianOf(float* v, int n) {
 float round1(float x) { return roundf(x * 10.0f) / 10.0f; }
 }  // namespace
 
-Cabinet::Cabinet(Transport* transport, const Timing& timing) : transport_(transport), timing_(timing) {
+Cabinet::Cabinet(Transport* transport, size_t outboxMax, const Config& config)
+    : transport_(transport), outboxMax_(outboxMax), control_(config) {
   last_ = {true, NAN, NAN};
 }
 
@@ -34,7 +35,7 @@ std::string Cabinet::isoTime(int64_t epochSec, int tz) {
 }
 
 void Cabinet::queue(const char* topic, const std::string& payload) {
-  if (outbox_.size() >= timing_.outboxMax) outbox_.pop_front();  // เต็ม: ทิ้งของเก่าสุด
+  if (outbox_.size() >= outboxMax_) outbox_.pop_front();  // เต็ม: ทิ้งของเก่าสุด
   outbox_.push_back({topic, payload});
 }
 
@@ -50,6 +51,8 @@ void Cabinet::publishConfigState() {
     times.add(text);
   }
   d["water_minutes"] = c.waterMinutes; d["max_run_minutes"] = c.maxRunMinutes; d["rest_minutes"] = c.restMinutes;
+  d["check_seconds"] = c.checkSeconds; d["record_seconds"] = c.recordSeconds;
+  d["manual_minutes"] = c.manualMinutes; d["lost_rounds"] = c.lostRounds;
   d["updated_at_ms"] = c.updatedAtMs;
   std::string out;
   serializeJson(d, out);
@@ -102,6 +105,10 @@ void Cabinet::handleConfig(const std::string& payload) {
   if (doc["water_minutes"].is<float>()) c.waterMinutes = doc["water_minutes"];
   if (doc["max_run_minutes"].is<float>()) c.maxRunMinutes = doc["max_run_minutes"];
   if (doc["rest_minutes"].is<float>()) c.restMinutes = doc["rest_minutes"];
+  if (doc["check_seconds"].is<uint16_t>()) c.checkSeconds = doc["check_seconds"];
+  if (doc["record_seconds"].is<uint16_t>()) c.recordSeconds = doc["record_seconds"];
+  if (doc["manual_minutes"].is<uint16_t>()) c.manualMinutes = doc["manual_minutes"];
+  if (doc["lost_rounds"].is<uint16_t>()) c.lostRounds = doc["lost_rounds"];
   if (doc["water_times"].is<JsonArray>()) {
     c.waterCount = 0;
     for (JsonVariant v : doc["water_times"].as<JsonArray>()) {
@@ -139,7 +146,7 @@ void Cabinet::handleCommand(const std::string& payload, uint64_t nowMs, int64_t 
     if (who == kPump && strcmp(action, "on") == 0 && control_.resting(nowMs)) return ack(id, "failed", "ปั๊มอยู่ในช่วงพัก");
     if (strcmp(action, "auto") == 0) control_.clearManual(who);
     else {
-      double durationS = doc["duration_s"] | 300.0;
+      double durationS = doc["duration_s"] | (control_.config().manualMinutes * 60.0);
       control_.setManual(who, strcmp(action, "on") == 0, nowMs + (uint64_t)(durationS * 1000.0));
     }
   } else {
@@ -163,9 +170,10 @@ void Cabinet::onMessage(const std::string& topic, const std::string& payload, ui
 
 // ตัดสินใจจากค่าเซนเซอร์ล่าสุด แล้วจดแจ้งเตือน/เหตุการณ์ลงคิว
 void Cabinet::evaluate(uint64_t nowMs, int64_t epochSec, int tz) {
+  if (!polled_) return;  // ยังไม่เคยอ่านเซนเซอร์ ไม่ใช่ "เซนเซอร์เสีย"
   ClockInfo clock = {epochSec > 0, (epochSec + tz * 60) / 60};
   Reading r = last_;
-  r.lost = failedPolls_ >= timing_.lostPolls || !haveGood_;
+  r.lost = failedPolls_ >= control_.config().lostRounds || !haveGood_;
   control_.step(nowMs, clock, r);
 
   std::string when = epochSec > 0 ? isoTime(epochSec, tz) : "";
@@ -188,7 +196,14 @@ void Cabinet::evaluate(uint64_t nowMs, int64_t epochSec, int tz) {
   }
 }
 
+void Cabinet::run(uint64_t nowMs, int64_t epochSec, int tz) {
+  evaluate(nowMs, epochSec, tz);
+  if (polled_ && nowMs - lastStateMs_ >= kStateIntervalMs) publishState(nowMs, epochSec, tz);
+  flush();
+}
+
 void Cabinet::publishState(uint64_t nowMs, int64_t epochSec, int tz) {
+  lastStateMs_ = nowMs;
   JsonDocument d;
   bool lost = control_.sensorsLost();
   d["time"] = epochSec > 0 ? isoTime(epochSec, tz) : "";
@@ -226,9 +241,11 @@ void Cabinet::tick(uint64_t nowMs, int64_t epochSec, int tz, const SensorSample*
   } else {
     failedPolls_++;
   }
+  polled_ = true;
   evaluate(nowMs, epochSec, tz);
 
-  if (telemetryDue_ || nowMs - lastTelemetryMs_ >= timing_.telemetryMs) {
+  // เผื่อ 500 ms กันรอบอ่านที่มาเร็วกว่ากำหนดนิดเดียวทำให้บันทึกเลื่อนไปอีกรอบ
+  if (telemetryDue_ || nowMs - lastTelemetryMs_ + 500 >= control_.config().recordSeconds * 1000ULL) {
     telemetryDue_ = false;
     lastTelemetryMs_ = nowMs;
     if (seq_ == 0) seq_ = (uint32_t)(epochSec > 0 ? epochSec : 1);

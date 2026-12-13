@@ -17,7 +17,22 @@ Config defaultConfig() {
   c.waterMinutes = 5.0f;
   c.maxRunMinutes = 10.0f;
   c.restMinutes = 60.0f;
+  c.checkSeconds = 10;
+  c.recordSeconds = 60;
+  c.manualMinutes = 5;
+  c.lostRounds = 3;
   return c;
+}
+
+bool sameConfig(const Config& a, const Config& b) {
+  if (a.waterCount != b.waterCount) return false;
+  for (int i = 0; i < a.waterCount && i < kMaxWaterTimes; i++)
+    if (a.waterTimes[i] != b.waterTimes[i]) return false;
+  return a.fanOnTempC == b.fanOnTempC && a.fanOffTempC == b.fanOffTempC &&
+         a.pumpOnHumidityPct == b.pumpOnHumidityPct && a.pumpOffHumidityPct == b.pumpOffHumidityPct &&
+         a.waterMinutes == b.waterMinutes && a.maxRunMinutes == b.maxRunMinutes && a.restMinutes == b.restMinutes &&
+         a.checkSeconds == b.checkSeconds && a.recordSeconds == b.recordSeconds &&
+         a.manualMinutes == b.manualMinutes && a.lostRounds == b.lostRounds && a.updatedAtMs == b.updatedAtMs;
 }
 
 void normalizeWaterTimes(Config& c) {
@@ -53,6 +68,11 @@ const char* validate(const Config& c) {
   if (!(c.waterMinutes > 0.0f && c.waterMinutes <= 120.0f)) return "ระยะเวลารดต้องมากกว่า 0 และไม่เกิน 120 นาที";
   if (!(c.maxRunMinutes > 0.0f && c.maxRunMinutes <= 120.0f)) return "เวลาปั๊มสูงสุดต้องมากกว่า 0 และไม่เกิน 120 นาที";
   if (!(c.restMinutes >= 0.0f && c.restMinutes <= 720.0f)) return "เวลาพักต้องอยู่ระหว่าง 0 ถึง 720 นาที";
+  if (c.checkSeconds < 2 || c.checkSeconds > 60) return "รอบอ่านเซนเซอร์ต้องอยู่ระหว่าง 2 ถึง 60 วินาที";
+  if (c.recordSeconds < 5 || c.recordSeconds > 3600) return "รอบบันทึกต้องอยู่ระหว่าง 5 ถึง 3600 วินาที";
+  if (c.recordSeconds < c.checkSeconds) return "รอบบันทึกต้องไม่ถี่กว่ารอบอ่านเซนเซอร์";
+  if (c.manualMinutes < 1 || c.manualMinutes > 120) return "เวลาคำสั่งต้องอยู่ระหว่าง 1 ถึง 120 นาที";
+  if (c.lostRounds < 1 || c.lostRounds > 10) return "จำนวนรอบที่ถือว่าเสียต้องอยู่ระหว่าง 1 ถึง 10";
   return nullptr;
 }
 
