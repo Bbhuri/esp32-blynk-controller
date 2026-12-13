@@ -53,6 +53,7 @@ void Cabinet::publishConfigState() {
   d["water_minutes"] = c.waterMinutes; d["max_run_minutes"] = c.maxRunMinutes; d["rest_minutes"] = c.restMinutes;
   d["check_seconds"] = c.checkSeconds; d["record_seconds"] = c.recordSeconds;
   d["manual_minutes"] = c.manualMinutes; d["lost_rounds"] = c.lostRounds;
+  d["fan_rest_seconds"] = c.fanRestSeconds;
   d["updated_at_ms"] = c.updatedAtMs;
   std::string out;
   serializeJson(d, out);
@@ -109,6 +110,7 @@ void Cabinet::handleConfig(const std::string& payload) {
   if (doc["record_seconds"].is<uint16_t>()) c.recordSeconds = doc["record_seconds"];
   if (doc["manual_minutes"].is<uint16_t>()) c.manualMinutes = doc["manual_minutes"];
   if (doc["lost_rounds"].is<uint16_t>()) c.lostRounds = doc["lost_rounds"];
+  if (doc["fan_rest_seconds"].is<uint16_t>()) c.fanRestSeconds = doc["fan_rest_seconds"];
   if (doc["water_times"].is<JsonArray>()) {
     c.waterCount = 0;
     for (JsonVariant v : doc["water_times"].as<JsonArray>()) {
@@ -144,10 +146,18 @@ void Cabinet::handleCommand(const std::string& payload, uint64_t nowMs, int64_t 
     Actuator who = strcmp(actuator, "fan") == 0 ? kFan : kPump;
     if (control_.estop()) return ack(id, "failed", "อยู่ในโหมดหยุดฉุกเฉิน");
     if (who == kPump && strcmp(action, "on") == 0 && control_.resting(nowMs)) return ack(id, "failed", "ปั๊มอยู่ในช่วงพัก");
+    uint32_t wait = control_.fanWaitSeconds(nowMs);
+    if (who == kFan && strcmp(action, "on") == 0 && wait > 0) {
+      char reason[96];
+      snprintf(reason, sizeof(reason), "พัดลมเพิ่งปิด รออีก %u วินาที", (unsigned)wait);
+      return ack(id, "failed", reason);
+    }
     if (strcmp(action, "auto") == 0) control_.clearManual(who);
     else {
       double durationS = doc["duration_s"] | (control_.config().manualMinutes * 60.0);
-      control_.setManual(who, strcmp(action, "on") == 0, nowMs + (uint64_t)(durationS * 1000.0));
+      bool on = strcmp(action, "on") == 0;
+      // เปิดเองมีเวลาหมดอายุ ปิดเองปิดค้างจนกว่าจะสั่งใหม่ (ถือว่าผู้ใช้ตั้งใจปิด)
+      control_.setManual(who, on, on ? nowMs + (uint64_t)(durationS * 1000.0) : 0);
     }
   } else {
     return ack(id, "failed", "ไม่รู้จักอุปกรณ์");
@@ -220,6 +230,7 @@ void Cabinet::publishState(uint64_t nowMs, int64_t epochSec, int tz) {
   if (control_.hasManual(kFan)) manual.add("fan");
   if (control_.hasManual(kPump)) manual.add("pump");
   d["locked_seconds"] = control_.lockedSeconds(nowMs);
+  d["fan_wait_seconds"] = control_.fanWaitSeconds(nowMs);
   if (!simJson_.empty()) { JsonDocument s; if (!deserializeJson(s, simJson_)) d["sim"] = s.as<JsonVariant>(); }
   std::string out;
   serializeJson(d, out);

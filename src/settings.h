@@ -27,9 +27,13 @@ void save(const gl::Config& config);        // บันทึกลงแฟล
 struct Runtime {
   bool estop;
   bool resting;  // ไฟดับตอนปั๊มอยู่ในช่วงพัก
+  bool fanOff;   // ผู้ใช้กดปิดพัดลมค้างไว้
+  bool pumpOff;  // ผู้ใช้กดปิดปั๊มค้างไว้
 };
 Runtime loadRuntime();
 void saveEstop(bool on);
 void saveResting(bool on);
+void saveFanOff(bool on);
+void savePumpOff(bool on);
 
 }  // namespace settings

@@ -132,6 +132,35 @@ void test_command_flow_and_dedupe() {
   TEST_ASSERT_NOT_NULL(strstr(t.last("ack")->payload.c_str(), "ยังไม่ได้ตั้งเวลา"));
 }
 
+void test_fan_on_is_refused_while_resting() {
+  Fake t; Cabinet c(&t);
+  SensorSample s = good(30, 50);
+  c.tick(0, kEpoch, 420, &s, 1);
+  c.onMessage("command", R"({"command_id":"f1","actuator":"fan","action":"on","expires_at":1800000100})", 1000, kEpoch, 420);
+  c.onMessage("command", R"({"command_id":"f2","actuator":"fan","action":"off","expires_at":1800000100})", 2000, kEpoch, 420);
+  c.onMessage("command", R"({"command_id":"f3","actuator":"fan","action":"on","expires_at":1800000100})", 3000, kEpoch, 420);
+  TEST_ASSERT_NOT_NULL(strstr(t.last("ack")->payload.c_str(), "รออีก 59 วินาที"));
+  c.run(6000, kEpoch, 420);
+  JsonDocument d;
+  deserializeJson(d, t.last("state")->payload);
+  TEST_ASSERT_EQUAL(56, d["fan_wait_seconds"].as<int>());
+  TEST_ASSERT_FALSE(d["fan"].as<bool>());
+}
+
+void test_manual_off_stays_off_until_released() {
+  Fake t; Cabinet c(&t);
+  SensorSample hot = good(40, 20);
+  c.tick(0, kEpoch, 420, &hot, 1);
+  c.onMessage("command", R"({"command_id":"h1","actuator":"fan","action":"off","duration_s":60,"expires_at":1800000100})", 1000, kEpoch, 420);
+  c.onMessage("command", R"({"command_id":"h2","actuator":"pump","action":"off","expires_at":1800000100})", 1000, kEpoch, 420);
+  c.tick(24ULL * 3600 * 1000, kEpoch + 86400, 420, &hot, 1);  // หนึ่งวันผ่านไปก็ยังปิด
+  TEST_ASSERT_FALSE(c.control().fan());
+  TEST_ASSERT_FALSE(c.control().pump());
+  TEST_ASSERT_TRUE(c.control().heldOff(kFan));
+  c.onMessage("command", R"({"command_id":"h3","actuator":"fan","action":"auto","expires_at":1800090000})", 24ULL * 3600 * 1000 + 1, kEpoch + 86400, 420);
+  TEST_ASSERT_TRUE(c.control().fan());
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_newer_config_applies_older_is_ignored);
@@ -144,5 +173,7 @@ int main(int, char**) {
   RUN_TEST(test_timing_settings_come_from_config);
   RUN_TEST(test_bad_timing_settings_are_rejected);
   RUN_TEST(test_command_flow_and_dedupe);
+  RUN_TEST(test_fan_on_is_refused_while_resting);
+  RUN_TEST(test_manual_off_stays_off_until_released);
   return UNITY_END();
 }

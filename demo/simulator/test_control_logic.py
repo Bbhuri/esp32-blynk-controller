@@ -16,6 +16,16 @@ class ControlLogicTest(unittest.TestCase):
         c.step(20, DAY + "10:00", 32, 50, False)
         self.assertFalse(c.fan)
 
+    def test_fan_rests_before_restarting(self):
+        c = Controller()
+        c.step(0, DAY + "10:00", 37, 50, False)
+        c.step(10, DAY + "10:00", 32, 50, False)
+        c.step(11, DAY + "10:00", 37, 50, False)
+        self.assertFalse(c.fan)
+        self.assertEqual(c.fan_wait_seconds(11), 59)
+        c.step(70, DAY + "10:01", 34, 50, False)
+        self.assertTrue(c.fan)
+
     def test_scheduled_watering_even_when_sensors_lost(self):
         c = Controller()
         c.step(0, DAY + "07:00", None, None, True)
@@ -63,6 +73,7 @@ class ControlLogicTest(unittest.TestCase):
 
     def test_fan_events_say_why(self):
         c = Controller()
+        c.config["fan_rest_seconds"] = 0  # ข้อนี้ทดสอบเหตุผลของเหตุการณ์ ไม่ใช่การพักพัดลม
         c.step(0, DAY + "10:00", 32, 50, False)
         self.assertEqual(self.drain(c), [])
         c.step(10, DAY + "10:00", 37.24, 50, False)
@@ -88,6 +99,7 @@ class ControlLogicTest(unittest.TestCase):
 
     def test_cutoff_manual_and_estop_events(self):
         c = Controller()
+        c.config["fan_rest_seconds"] = 0  # ข้อนี้ทดสอบเหตุผลของเหตุการณ์ ไม่ใช่การพักพัดลม
         c.step(0, DAY + "10:00", 30, 20, False)
         self.drain(c)
         c.step(600, DAY + "10:10", 30, 20, False)

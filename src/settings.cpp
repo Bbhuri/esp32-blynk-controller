@@ -40,6 +40,7 @@ void load() {
   c.recordSeconds = prefs.getUShort("recordS", d.recordSeconds);
   c.manualMinutes = prefs.getUShort("manualM", d.manualMinutes);
   c.lostRounds = prefs.getUShort("lostN", d.lostRounds);
+  c.fanRestSeconds = prefs.getUShort("fanRest", d.fanRestSeconds);
   c.updatedAtMs = prefs.getULong64("stamp", 0);
   prefs.end();
   config_ = (gl::validate(c) == nullptr) ? c : d;  // ค่าในแฟลชเพี้ยน -> กลับไปค่าเริ่มต้น
@@ -85,6 +86,7 @@ void save(const gl::Config& c) {
   prefs.putUShort("recordS", c.recordSeconds);
   prefs.putUShort("manualM", c.manualMinutes);
   prefs.putUShort("lostN", c.lostRounds);
+  prefs.putUShort("fanRest", c.fanRestSeconds);
   prefs.putULong64("stamp", c.updatedAtMs);
   prefs.end();
 }
@@ -92,7 +94,8 @@ void save(const gl::Config& c) {
 Runtime loadRuntime() {
   Preferences prefs;
   prefs.begin(kNamespace, true);
-  Runtime r = {prefs.getBool("estop", false), prefs.getBool("resting", false)};
+  Runtime r = {prefs.getBool("estop", false), prefs.getBool("resting", false), prefs.getBool("fanOffM", false),
+               prefs.getBool("pumpOffM", false)};
   prefs.end();
   return r;
 }
@@ -105,5 +108,7 @@ static void saveFlag(const char* key, bool on) {
 }
 void saveEstop(bool on) { saveFlag("estop", on); }
 void saveResting(bool on) { saveFlag("resting", on); }
+void saveFanOff(bool on) { saveFlag("fanOffM", on); }
+void savePumpOff(bool on) { saveFlag("pumpOffM", on); }
 
 }  // namespace settings

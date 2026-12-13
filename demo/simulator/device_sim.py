@@ -49,10 +49,15 @@ def handle_command(client, cmd):
             return ack("failed", "อยู่ในโหมดหยุดฉุกเฉิน")
         if actuator == "pump" and action == "on" and time.time() < controller.locked_until:
             return ack("failed", "ปั๊มอยู่ในช่วงพัก")
+        wait = controller.fan_wait_seconds(time.time())
+        if actuator == "fan" and action == "on" and wait > 0:
+            return ack("failed", f"พัดลมเพิ่งปิด รออีก {wait} วินาที")
         if action == "auto":
             controller.manual.pop(actuator, None)
         else:
-            controller.set_manual(actuator, action == "on", time.time() + float(cmd.get("duration_s", 300)))
+            # เปิดเองมีเวลาหมดอายุ ปิดเองปิดค้างจนกว่าจะสั่งใหม่
+            expires = time.time() + float(cmd.get("duration_s") or 300) if action == "on" else None
+            controller.set_manual(actuator, action == "on", expires)
     else:
         return ack("failed", "ไม่รู้จักอุปกรณ์")
     tick(client)
@@ -103,7 +108,7 @@ def tick(client):
     publish(client, "state", {
         "time": now_iso(), "temp": temp, "hum": hum, "sensors": last_readings,
         "fan": controller.fan, "pump": controller.pump, "estop": controller.estop,
-        "mode": controller.mode(now), "manual": list(controller.manual), "locked_seconds": max(0, int(controller.locked_until - now)),
+        "mode": controller.mode(now), "manual": list(controller.manual), "locked_seconds": max(0, int(controller.locked_until - now)), "fan_wait_seconds": controller.fan_wait_seconds(now),
         "sim": weather,
     }, retain=True)
 

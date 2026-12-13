@@ -22,6 +22,8 @@ const char* modeText();       // "Auto" / "Manual" / "Rest" / "E-STOP" (ภา�
 uint32_t restSeconds();       // เวลาพักปั๊มที่เหลือ
 bool sensorsLost();
 bool serverOnline();          // เซิร์ฟเวอร์ออนไลน์ผ่าน MQTT
+bool fanHeldOff();             // ผู้ใช้กดปิดค้างไว้
+bool pumpHeldOff();
 
 // ตั้งหรือยกเลิกหยุดฉุกเฉินจากหน้าตู้ (บันทึกให้รอดหลังไฟดับ)
 void setEstop(bool on);

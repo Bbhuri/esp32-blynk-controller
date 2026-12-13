@@ -61,8 +61,12 @@ class Control {
   bool pump() const { return pump_; }
   bool estop() const { return estop_; }
   bool hasManual(Actuator who) const { return manual_[who].active; }
+  // ผู้ใช้กดปิดไว้: ปิดค้างจนกว่าจะสั่งใหม่ (ไม่หมดอายุ)
+  bool heldOff(Actuator who) const { return manual_[who].active && !manual_[who].on; }
   uint32_t lockedSeconds(uint64_t nowMs) const;
   bool resting(uint64_t nowMs) const { return nowMs < lockedUntilMs_; }
+  // พัดลมเพิ่งปิด: อีกกี่วินาทีจึงเปิดใหม่ได้ (ปัดขึ้น, 0 = เปิดได้)
+  uint32_t fanWaitSeconds(uint64_t nowMs) const;
   bool sensorsLost() const { return sensorsLost_; }
   const char* mode(uint64_t nowMs) const;  // ข้อความภาษาไทยสำหรับหน้าจอ/สถานะ
 
@@ -87,6 +91,9 @@ class Control {
   bool pump_ = false;
   Manual manual_[2];
   bool humidityDemand_ = false;
+  bool fanStopped_ = false;   // เคยปิดพัดลมตั้งแต่เปิดเครื่องหรือยัง
+  uint64_t fanOffAtMs_ = 0;
+  bool fanWaiting_ = false;   // กฎอัตโนมัติอยากเปิดแต่ยังพักอยู่
   bool pumpSinceValid_ = false;
   uint64_t pumpSinceMs_ = 0;
   uint64_t lockedUntilMs_ = 0;

@@ -21,6 +21,7 @@ Config defaultConfig() {
   c.recordSeconds = 60;
   c.manualMinutes = 5;
   c.lostRounds = 3;
+  c.fanRestSeconds = 60;
   return c;
 }
 
@@ -32,7 +33,8 @@ bool sameConfig(const Config& a, const Config& b) {
          a.pumpOnHumidityPct == b.pumpOnHumidityPct && a.pumpOffHumidityPct == b.pumpOffHumidityPct &&
          a.waterMinutes == b.waterMinutes && a.maxRunMinutes == b.maxRunMinutes && a.restMinutes == b.restMinutes &&
          a.checkSeconds == b.checkSeconds && a.recordSeconds == b.recordSeconds &&
-         a.manualMinutes == b.manualMinutes && a.lostRounds == b.lostRounds && a.updatedAtMs == b.updatedAtMs;
+         a.manualMinutes == b.manualMinutes && a.lostRounds == b.lostRounds &&
+         a.fanRestSeconds == b.fanRestSeconds && a.updatedAtMs == b.updatedAtMs;
 }
 
 void normalizeWaterTimes(Config& c) {
@@ -73,6 +75,7 @@ const char* validate(const Config& c) {
   if (c.recordSeconds < c.checkSeconds) return "รอบบันทึกต้องไม่ถี่กว่ารอบอ่านเซนเซอร์";
   if (c.manualMinutes < 1 || c.manualMinutes > 120) return "เวลาคำสั่งต้องอยู่ระหว่าง 1 ถึง 120 นาที";
   if (c.lostRounds < 1 || c.lostRounds > 10) return "จำนวนรอบที่ถือว่าเสียต้องอยู่ระหว่าง 1 ถึง 10";
+  if (c.fanRestSeconds > 600) return "เวลาพักพัดลมต้องอยู่ระหว่าง 0 ถึง 600 วินาที";
   return nullptr;
 }
 

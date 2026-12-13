@@ -36,6 +36,8 @@ const RULES = {
   record_seconds: (v, all) => between(5, 3600)(v) || (v >= all.check_seconds ? null : 'ต้องไม่ถี่กว่ารอบอ่านเซนเซอร์'),
   manual_minutes: between(1, 120),
   lost_rounds: between(1, 10),
+  fan_rest_seconds: between(0, 600),
+  fan_alert_minutes: between(0, 1440),
 };
 
 // เก็บเวลาแต่ละแถวพร้อม key ของตัวเอง ลบแถวกลางแล้วช่องอื่นไม่สลับค่า
@@ -64,12 +66,14 @@ function Summary({ v }) {
         <List.Item>
           {times.length ? `รดน้ำเวลา ${times.join(', ')} น. ครั้งละ ${n(v.water_minutes)} นาที` : 'ไม่รดน้ำตามเวลา'}
         </List.Item>
+        <List.Item>พัดลมปิดแล้วต้องพัก {n(v.fan_rest_seconds)} วินาทีก่อนเปิดใหม่</List.Item>
+        <List.Item>{v.fan_alert_minutes === 0 ? 'ไม่เตือนเมื่อพัดลมเปิดนาน' : `พัดลมเปิดต่อเนื่องเกิน ${n(v.fan_alert_minutes)} นาที จะแจ้งเตือน (ไม่ปิดพัดลม)`}</List.Item>
         <List.Item>ปั๊มทำงานต่อเนื่องได้ไม่เกิน {n(v.max_run_minutes)} นาที เมื่อถูกตัดจะพัก {n(v.rest_minutes)} นาที</List.Item>
         <List.Item>
           อ่านเซนเซอร์ทุก {n(v.check_seconds)} วินาที บันทึกทุก {n(v.record_seconds)} วินาที
           อ่านไม่ได้ {n(v.lost_rounds)} รอบ (ราว {n(v.check_seconds * v.lost_rounds || undefined)} วินาที) ถือว่าเซนเซอร์เสีย
         </List.Item>
-        <List.Item>กดเปิด/ปิดเอง ค้างไว้ {n(v.manual_minutes)} นาที แล้วกลับเป็นอัตโนมัติ</List.Item>
+        <List.Item>กดเปิดเอง เปิดค้าง {n(v.manual_minutes)} นาที แล้วกลับเป็นอัตโนมัติ · กดปิดเอง ปิดค้างจนกว่าจะกด “อัตโนมัติ”</List.Item>
       </List>
     </Alert>
   );
@@ -173,7 +177,11 @@ export function Settings({ role }) {
             {number('check_seconds', { label: 'อ่านเซนเซอร์ทุก', suffix: ' วินาที', allowDecimal: false, description: 'กรอกได้ 2–60' })}
             {number('record_seconds', { label: 'บันทึกค่าลงฐานข้อมูลทุก', suffix: ' วินาที', allowDecimal: false, description: 'กรอกได้ 5–3600 ถี่มากจะเปลืองพื้นที่' })}
             {number('lost_rounds', { label: 'ถือว่าเซนเซอร์เสียเมื่ออ่านไม่ได้ติดกัน', suffix: ' รอบ', allowDecimal: false, description: 'ตัวอย่าง: 3 (กรอกได้ 1–10)' })}
-            {number('manual_minutes', { label: 'กดเปิด/ปิดเองแล้ว ค้างไว้นาน', suffix: ' นาที', allowDecimal: false, description: 'ครบเวลาแล้วพัดลม/ปั๊มกลับไปทำงานอัตโนมัติ (กรอกได้ 1–120)' })}
+            {number('manual_minutes', { label: 'กดเปิดเองแล้ว เปิดค้างไว้นาน', suffix: ' นาที', allowDecimal: false, description: 'ครบเวลาแล้วกลับไปทำงานอัตโนมัติ ส่วนการกดปิดจะปิดค้างไว้ (กรอกได้ 1–120)' })}
+          </Section>
+          <Section title="ความปลอดภัยของพัดลม" hint="กันพัดลมเปิดปิดถี่ และเตือนเมื่อเปิดนานผิดปกติ">
+            {number('fan_rest_seconds', { label: 'ปิดแล้วพักก่อนเปิดใหม่', suffix: ' วินาที', allowDecimal: false, description: 'ตัวอย่าง: 60 · ใส่ 0 = ไม่พัก (ไม่เกิน 600)' })}
+            {number('fan_alert_minutes', { label: 'เตือนเมื่อเปิดต่อเนื่องเกิน', suffix: ' นาที', description: 'ตัวอย่าง: 180 = 3 ชั่วโมง · กดรับทราบแล้วนับใหม่ · ใส่ 0 = ไม่เตือน' })}
           </Section>
           <Section title="ความปลอดภัยของปั๊ม" hint="กันปั๊มทำงานนานเกินไป">
             {number('max_run_minutes', { label: 'ทำงานต่อเนื่องได้สูงสุด', suffix: ' นาที', placeholder: 'เช่น 10', description: 'ตัวอย่าง: 10 ครบแล้วตัดทันที (ไม่เกิน 120)' })}

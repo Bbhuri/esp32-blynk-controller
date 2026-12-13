@@ -23,7 +23,7 @@ enum class Screen { Main, Live, Status, Edit };
 enum Field : uint8_t {
   kFanOff, kFanOn, kPumpOn, kPumpOff, kWaterMin, kMaxRun, kRest,
   kTime0, kTime1, kTime2, kTime3, kTime4, kTime5,
-  kCheckSec, kRecordSec, kManualMin, kLostRounds, kFieldCount
+  kCheckSec, kRecordSec, kManualMin, kLostRounds, kFanRest, kFieldCount
 };
 
 Screen screen_ = Screen::Main;
@@ -83,13 +83,14 @@ uint16_t* countField(uint8_t f) {
     case kCheckSec: return &draft_.checkSeconds;
     case kRecordSec: return &draft_.recordSeconds;
     case kManualMin: return &draft_.manualMinutes;
-    default: return &draft_.lostRounds;
+    case kLostRounds: return &draft_.lostRounds;
+    default: return &draft_.fanRestSeconds;
   }
 }
 
 void formatValue(uint8_t f, char* out, size_t size) {
   if (f >= kCheckSec) {
-    const char* unit = f <= kRecordSec ? "sec" : f == kManualMin ? "min" : "x";
+    const char* unit = f <= kRecordSec || f == kFanRest ? "sec" : f == kManualMin ? "min" : "x";
     snprintf(out, size, "%u %s", (unsigned)*countField(f), unit);
   } else if (f >= kTime0) {
     int16_t m = draftTimes_[f - kTime0];
@@ -104,9 +105,10 @@ void formatValue(uint8_t f, char* out, size_t size) {
 
 void stepField(uint8_t f, int direction) {
   if (f >= kCheckSec) {
-    int step = f == kRecordSec ? 5 : 1;
+    int step = f == kFanRest ? 10 : f == kRecordSec ? 5 : 1;
+    int lowest = f == kFanRest ? 0 : 1;  // พักพัดลม 0 = ไม่พัก
     int next = (int)*countField(f) + direction * step;
-    *countField(f) = (uint16_t)(next < 1 ? 1 : next > 3600 ? 3600 : next);
+    *countField(f) = (uint16_t)(next < lowest ? lowest : next > 3600 ? 3600 : next);
   } else if (f >= kTime0) {
     int16_t& m = draftTimes_[f - kTime0];
     if (m < 0) m = direction > 0 ? 6 * 60 : 23 * 60 + 45;  // จากปิด: เริ่มที่ 06:00 หรือ 23:45
@@ -141,8 +143,9 @@ void drawMain() {
     lcd_display::printLine(3, "Hold Exit 3s: resume");
     return;
   }
-  lcd_display::printLine(2, relays::pumpIsOn() ? "Pump Status: On" : "Pump Status: Off");
-  lcd_display::printLine(3, relays::fanIsOn() ? "Fan Status : On" : "Fan Status : Off");
+  // (hold) = ผู้ใช้กดปิดค้างไว้จากเว็บ
+  lcd_display::printLine(2, relays::pumpIsOn() ? "Pump Status: On" : controller::pumpHeldOff() ? "Pump: Off (hold)" : "Pump Status: Off");
+  lcd_display::printLine(3, relays::fanIsOn() ? "Fan Status : On" : controller::fanHeldOff() ? "Fan : Off (hold)" : "Fan Status : Off");
 }
 
 void drawLive() {
@@ -199,7 +202,7 @@ void drawEdit() {
   static const char* const kNames[kFieldCount] = {"FanOff T <", "FanOn  T >", "PumpOn H <", "PumpOff H>", "Water dur",
                                                   "MaxRun",     "Rest",       "Water 1",    "Water 2",    "Water 3",
                                                   "Water 4",    "Water 5",    "Water 6",    "Read every",
-                                                  "Record",     "Manual",     "Lost after"};
+                                                  "Record",     "Manual",     "Lost after", "Fan rest"};
   uint8_t top = editField_ < 3 ? 0 : editField_ - 3;  // เลื่อนหน้าต่าง 4 บรรทัดตามเคอร์เซอร์
   char value[16], line[40];
   for (uint8_t row = 0; row < 4; row++) {

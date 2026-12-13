@@ -74,6 +74,30 @@ def current_config():
     return {**DEFAULTS.model_dump(), **row["config"]} if row else None
 
 
+def check_fan_long_run(data):
+    """พัดลมเปิดต่อเนื่องเกินเวลาที่ตั้ง -> แจ้งเตือนอย่างเดียว ไม่ปิดพัดลม กดรับทราบแล้วนับเวลาใหม่และเตือนซ้ำเมื่อครบอีกรอบ"""
+    limit = (current_config() or DEFAULTS.model_dump())["fan_alert_minutes"]
+    if not data.get("fan") or not limit:
+        return
+    last = query("SELECT is_on, happened_at FROM device_events WHERE actuator='fan' ORDER BY happened_at DESC, id DESC LIMIT 1", one=True)
+    if not last or not last["is_on"]:
+        return
+    on_at = since = last["happened_at"]
+    alert = query("SELECT created_at, ack_at FROM alerts WHERE type='fan_long_run' ORDER BY id DESC LIMIT 1", one=True)
+    if alert and alert["created_at"] > on_at:
+        if alert["ack_at"] is None:
+            return  # ยังไม่รับทราบ ไม่เตือนซ้อน
+        since = alert["ack_at"]
+    now = datetime.now(timezone.utc)
+    if (now - since).total_seconds() < limit * 60:
+        return
+    minutes = (now - on_at).total_seconds() / 60
+    duration = f"{minutes / 60:.1f} ชั่วโมง" if minutes >= 60 else f"{max(1, round(minutes))} นาที"
+    temp = f" อุณหภูมิ {data['temp']} °C" if data.get("temp") is not None else ""
+    query("INSERT INTO alerts (greenhouse_id, type, message) VALUES (1,'fan_long_run',%s)",
+          (f"พัดลมเปิดต่อเนื่อง {duration}{temp} ตรวจพัดลมและเซนเซอร์",))
+
+
 # ---------- MQTT ----------
 def on_connect(client, *_):
     for topic in ("telemetry", "state", "ack", "alert", "event", "config_state"):
@@ -91,6 +115,8 @@ def on_message(client, userdata, message):
         if topic == "state":
             # ค่าที่ค้างใน broker (retain) เอาไว้แสดง แต่ไม่นับว่าตู้ยังออนไลน์
             state.update(data=data, received=0.0 if message.retain else time.time())
+            if not message.retain:
+                check_fan_long_run(data)
         elif topic == "telemetry":
             query("INSERT INTO readings (sensor_id, temperature, humidity, read_at, seq_no) VALUES (%s,%s,%s,%s,%s) "
                   "ON CONFLICT DO NOTHING", (data["addr"], data["temp"], data["hum"], data["read_at"], data["seq"]))
@@ -258,6 +284,10 @@ class Config(BaseModel):
     record_seconds: int = Field(default=int(os.environ.get("DEFAULT_RECORD_SECONDS", 60)), ge=5, le=3600)
     manual_minutes: int = Field(default=5, ge=1, le=120)
     lost_rounds: int = Field(default=3, ge=1, le=10)
+    # พัดลมปิดแล้วต้องพักก่อนเปิดใหม่ (กันเปิดปิดถี่) 0 = ไม่พัก
+    fan_rest_seconds: int = Field(default=int(os.environ.get("DEFAULT_FAN_REST_SECONDS", 60)), ge=0, le=600)
+    # เตือนเมื่อพัดลมเปิดต่อเนื่องเกินกี่นาที (0 = ไม่เตือน) ใช้ที่เซิร์ฟเวอร์อย่างเดียว ตู้ไม่ได้ใช้ค่านี้
+    fan_alert_minutes: float = Field(default=180, ge=0, le=1440)
 
 
 DEFAULTS = Config(fan_on_temp=36, fan_off_temp=33, pump_on_hum=35, pump_off_hum=40, water_times=["07:00", "16:00"],
@@ -286,7 +316,9 @@ def accept_device_config(client, data):
     """ตู้ส่งค่าตั้งที่แก้ที่หน้าตู้มา: ใครแก้ล่าสุดชนะ (เทียบ updated_at_ms) ค่าที่เก่ากว่าถูกทิ้งและตู้ได้ค่าของเซิร์ฟเวอร์กลับไป"""
     current = current_config()
     try:
-        body = Config(**data)
+        # ตู้ไม่รู้จักค่าที่ใช้เฉพาะเซิร์ฟเวอร์ จึงคงค่าเดิมไว้
+        keep = {"fan_alert_minutes": current["fan_alert_minutes"]} if current else {}
+        body = Config(**{**data, **keep})
         check_config(body)
         stamp = int(data["updated_at_ms"])
     except (HTTPException, ValueError, TypeError, KeyError) as error:

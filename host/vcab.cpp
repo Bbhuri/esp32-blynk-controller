@@ -60,6 +60,7 @@ int main() {
   Config config = defaultConfig();
   config.checkSeconds = getenv("DEFAULT_CHECK_SECONDS") ? atoi(getenv("DEFAULT_CHECK_SECONDS")) : 2;
   config.recordSeconds = getenv("DEFAULT_RECORD_SECONDS") ? atoi(getenv("DEFAULT_RECORD_SECONDS")) : 5;
+  config.fanRestSeconds = getenv("DEFAULT_FAN_REST_SECONDS") ? atoi(getenv("DEFAULT_FAN_REST_SECONDS")) : 5;
   srand((unsigned)time(nullptr));
   Cabinet cabinet(&transport, 30 * 60 / 5 * 3, config);  // คิว 30 นาทีที่รอบบันทึก 5 วินาที
   cabinet.setSimJson(weatherJson());

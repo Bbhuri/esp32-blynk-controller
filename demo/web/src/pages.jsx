@@ -129,7 +129,7 @@ function Controls({ s, online, onState }) {
   return (
     <Card withBorder padding="md">
       <Title order={4}>สั่งงาน</Title>
-      <Text size="sm" c="dimmed" mb="md">เปิดหรือปิดเองจะมีผล {manualMinutes} นาที แล้วกลับเป็นอัตโนมัติ (แก้ได้ที่หน้าตั้งค่า)</Text>
+      <Text size="sm" c="dimmed" mb="md">กดเปิดเอง: เปิดค้าง {manualMinutes} นาที แล้วกลับเป็นอัตโนมัติ (แก้ได้ที่หน้าตั้งค่า) · กดปิดเอง: ปิดค้างจนกว่าจะกด “อัตโนมัติ”</Text>
       <SimpleGrid cols={{ base: 1, md: 2 }} spacing="md">
         {['fan', 'pump'].map((device) => {
           const mode = s.manual?.includes(device) ? (s[device] ? 'on' : 'off') : 'auto';
@@ -137,7 +137,7 @@ function Controls({ s, online, onState }) {
             <div key={device}>
               <Group justify="space-between" mb={6}>
                 <Text fw={600}>{DEVICE[device]}</Text>
-                <Badge variant="light" color={s[device] ? 'green' : 'gray'} tt="none">{s[device] ? 'กำลังทำงาน' : 'หยุดอยู่'}</Badge>
+                <Badge variant="light" color={s[device] ? 'green' : 'gray'} tt="none">{s[device] ? 'กำลังทำงาน' : mode === 'off' ? 'ปิดค้างไว้' : device === 'fan' && s.fan_wait_seconds > 0 ? `พักอีก ${s.fan_wait_seconds} วิ` : 'หยุดอยู่'}</Badge>
               </Group>
               <Button.Group>
                 {['on', 'off', 'auto'].map((action) => (

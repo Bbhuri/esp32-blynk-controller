@@ -135,7 +135,9 @@ void test_cutoff_with_zero_rest_stops_one_round() {
 }
 
 void test_manual_expires_and_estop_overrides() {
-  Control c;
+  Config noRest = defaultConfig();
+  noRest.fanRestSeconds = 0;  // ข้อนี้ทดสอบคำสั่งและหยุดฉุกเฉิน ไม่ใช่การพักพัดลม
+  Control c(noRest);
   Got g[8];
   c.step(0, at(10, 0), ok(30, 50));
   c.setManual(kFan, true, sec(700));
@@ -194,6 +196,33 @@ void test_runs_past_32bit_millis() {
   TEST_ASSERT_FALSE(c.pump());
 }
 
+void test_fan_rests_before_restarting() {
+  Control c;  // ค่าเริ่มต้นพัก 60 วินาที
+  c.step(0, at(10, 0), ok(37, 50));
+  TEST_ASSERT_TRUE(c.fan());  // เปิดเครื่องแล้วยังไม่เคยปิด ไม่ต้องพัก
+  c.step(sec(10), at(10, 0), ok(32, 50));
+  TEST_ASSERT_FALSE(c.fan());
+  c.step(sec(11), at(10, 0), ok(37, 50));
+  TEST_ASSERT_FALSE(c.fan());
+  TEST_ASSERT_EQUAL(59, c.fanWaitSeconds(sec(11)));
+  c.step(sec(12), at(10, 0), ok(34, 50));  // อุณหภูมิลงมาช่วงกลางระหว่างรอ ยังจำว่าต้องเปิด
+  c.setManual(kFan, true, 0);              // คำสั่งผู้ใช้ก็ต้องรอ
+  c.step(sec(69), at(10, 1), ok(34, 50));
+  TEST_ASSERT_FALSE(c.fan());
+  c.clearManual(kFan);
+  c.step(sec(69.5), at(10, 1), ok(37, 50));
+  c.step(sec(70), at(10, 1), ok(34, 50));
+  TEST_ASSERT_TRUE(c.fan());
+
+  Config off = defaultConfig();
+  off.fanRestSeconds = 0;
+  Control d(off);
+  d.step(0, at(10, 0), ok(37, 50));
+  d.step(sec(1), at(10, 0), ok(32, 50));
+  d.step(sec(2), at(10, 0), ok(37, 50));
+  TEST_ASSERT_TRUE(d.fan());
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_defaults_are_valid);
@@ -208,5 +237,6 @@ int main(int, char**) {
   RUN_TEST(test_skipped_watering_alert);
   RUN_TEST(test_reboot_during_rest_rests_again);
   RUN_TEST(test_runs_past_32bit_millis);
+  RUN_TEST(test_fan_rests_before_restarting);
   return UNITY_END();
 }

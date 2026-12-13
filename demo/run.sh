@@ -21,7 +21,7 @@ if curl -s -o /dev/null http://127.0.0.1:8000; then
   echo "มี demo รันอยู่แล้วที่ http://localhost:8000"; exit 1
 fi
 # รอบเวลาของ demo สั้นกว่าของจริง (10/60 วินาที) เพื่อให้เห็นผลเร็ว แก้ได้ที่หน้า "ตั้งค่า"
-export DEFAULT_CHECK_SECONDS=2 DEFAULT_RECORD_SECONDS=5
+export DEFAULT_CHECK_SECONDS=2 DEFAULT_RECORD_SECONDS=5 DEFAULT_FAN_REST_SECONDS=5
 docker compose up -d --wait
 (cd web && { [ -d node_modules ] || npm install; } && npm run build)
 

@@ -31,6 +31,12 @@ uint32_t Control::lockedSeconds(uint64_t nowMs) const {
   return nowMs < lockedUntilMs_ ? (uint32_t)((lockedUntilMs_ - nowMs) / 1000) : 0;
 }
 
+uint32_t Control::fanWaitSeconds(uint64_t nowMs) const {
+  if (fan_ || !fanStopped_) return 0;
+  uint64_t until = fanOffAtMs_ + config_.fanRestSeconds * 1000ULL;
+  return nowMs < until ? (uint32_t)((until - nowMs + 999) / 1000) : 0;
+}
+
 const char* Control::mode(uint64_t nowMs) const {
   if (estop_) return "หยุดฉุกเฉิน";
   if (nowMs < lockedUntilMs_) return "ปั๊มพัก";
@@ -90,9 +96,9 @@ void Control::step(uint64_t now, const ClockInfo& clock, const Reading& r) {
     for (int i = 0; i < cfg.waterCount; i++) due |= (cfg.waterTimes[i] == minuteOfDay);
     if (due && clock.localMinute != lastWaterMinute_) {
       lastWaterMinute_ = clock.localMinute;
-      if (estop_ || now < lockedUntilMs_) {
+      if (estop_ || now < lockedUntilMs_ || heldOff(kPump)) {
         snprintf(text, sizeof(text), "ข้ามรอบรดน้ำ %02d:%02d เพราะ%s", minuteOfDay / 60, minuteOfDay % 60,
-                 estop_ ? "หยุดฉุกเฉินอยู่" : "ปั๊มอยู่ในช่วงพัก");
+                 estop_ ? "หยุดฉุกเฉินอยู่" : heldOff(kPump) ? "ผู้ใช้ปิดปั๊มไว้" : "ปั๊มอยู่ในช่วงพัก");
         addAlert("watering_skipped", text);
       } else {
         wateringUntilMs_ = now + (uint64_t)(cfg.waterMinutes * 60000.0f);
@@ -107,7 +113,7 @@ void Control::step(uint64_t now, const ClockInfo& clock, const Reading& r) {
   } else {
     if (r.tempC > cfg.fanOnTempC) fanAuto = true;
     else if (r.tempC < cfg.fanOffTempC) fanAuto = false;
-    else fanAuto = fan_;
+    else fanAuto = fan_ || fanWaiting_;
     if (r.humidityPct < cfg.pumpOnHumidityPct) humidityDemand_ = true;
     else if (r.humidityPct > cfg.pumpOffHumidityPct) humidityDemand_ = false;
   }
@@ -128,7 +134,14 @@ void Control::step(uint64_t now, const ClockInfo& clock, const Reading& r) {
   }
   if (cut || now < lockedUntilMs_) pump = false;  // cut: หยุดอย่างน้อยหนึ่งรอบแม้ตั้งพัก 0 นาที
 
-  if (estop_) fan = pump = false;
+  // กันพัดลมเปิดปิดถี่ (ถนอมมอเตอร์และคอนแทคเตอร์) ใช้กับทุกกรณี การปิดทำได้ทันทีเสมอ
+  fanWaiting_ = fan && fanWaitSeconds(now) > 0 && !manual_[kFan].active;
+  if (fanWaitSeconds(now) > 0) fan = false;
+
+  if (estop_) {
+    fan = pump = false;
+    fanWaiting_ = false;
+  }
 
   if (pump && !pump_) {
     pumpSinceMs_ = now;
@@ -136,6 +149,10 @@ void Control::step(uint64_t now, const ClockInfo& clock, const Reading& r) {
   }
   if (!pump) pumpSinceValid_ = false;
   record(fan, pump, now, minuteOfDay, r, expired, cut);
+  if (fan_ && !fan) {
+    fanStopped_ = true;
+    fanOffAtMs_ = now;
+  }
   fan_ = fan;
   pump_ = pump;
 }

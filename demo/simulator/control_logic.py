@@ -3,6 +3,7 @@
 ลำดับความสำคัญ: หยุดฉุกเฉิน > ตัดปั๊มตามเวลา > คำสั่งผู้ใช้ > กฎอัตโนมัติ
 ถ้าเซนเซอร์เสียทั้งหมด: ปิดพัดลม แต่ปั๊มยังรดตามเวลาเช้า-เย็น
 """
+import math
 from dataclasses import dataclass, field
 
 DEFAULT_CONFIG = {
@@ -14,6 +15,7 @@ DEFAULT_CONFIG = {
     "water_minutes": 5.0,
     "max_run_minutes": 10.0,
     "rest_minutes": 60.0,
+    "fan_rest_seconds": 60,
 }
 
 
@@ -25,6 +27,8 @@ class Controller:
     pump: bool = False
     manual: dict = field(default_factory=dict)  # actuator -> (on, expires_at)
     humidity_demand: bool = False
+    fan_off_at: float | None = None  # เวลาที่พัดลมปิดครั้งล่าสุด
+    fan_waiting: bool = False  # กฎอัตโนมัติอยากเปิดแต่ยังพักอยู่
     pump_since: float | None = None
     locked_until: float = 0.0
     watering_until: float = 0.0
@@ -39,6 +43,12 @@ class Controller:
     def set_estop(self, on):
         self.estop = on
         self.manual.clear()
+
+    def fan_wait_seconds(self, now):
+        """พัดลมเพิ่งปิด: อีกกี่วินาทีจึงเปิดใหม่ได้ (ปัดขึ้น, 0 = เปิดได้)"""
+        if self.fan or self.fan_off_at is None:
+            return 0
+        return max(0, math.ceil(self.fan_off_at + self.config.get("fan_rest_seconds", 60) - now))
 
     def step(self, now, clock, temp, hum, sensors_lost):
         """now = เวลาเป็นวินาที, clock = "YYYY-MM-DD HH:MM" ของเครื่อง คืนรายการแจ้งเตือน (type, message)"""
@@ -66,7 +76,7 @@ class Controller:
             elif temp < cfg["fan_off_temp"]:
                 fan_auto = False
             else:
-                fan_auto = self.fan
+                fan_auto = self.fan or self.fan_waiting
             if hum < cfg["pump_on_hum"]:
                 self.humidity_demand = True
             elif hum > cfg["pump_off_hum"]:
@@ -87,14 +97,22 @@ class Controller:
         if cut or now < self.locked_until:  # cut: ต้องหยุดอย่างน้อยหนึ่งรอบแม้ตั้งพัก 0 นาที
             pump = False
 
+        # กันพัดลมเปิดปิดถี่ ใช้กับทุกกรณี การปิดทำได้ทันทีเสมอ
+        self.fan_waiting = fan and self.fan_wait_seconds(now) > 0 and "fan" not in self.manual
+        if self.fan_wait_seconds(now) > 0:
+            fan = False
+
         if self.estop:
             fan, pump = False, False
+            self.fan_waiting = False
 
         if pump and not self.pump:
             self.pump_since = now
         if not pump:
             self.pump_since = None
         self._record(fan, pump, now, clock, temp, hum, sensors_lost, expired, cut)
+        if self.fan and not fan:
+            self.fan_off_at = now
         self.fan, self.pump = fan, pump
         return alerts
 

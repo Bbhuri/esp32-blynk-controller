@@ -21,6 +21,8 @@ uint32_t lastRunMs_ = 0;
 bool hasPolled_ = false;
 bool savedEstop_ = false;
 bool savedResting_ = false;
+bool savedFanOff_ = false;
+bool savedPumpOff_ = false;
 
 // มิลลิวินาทีตั้งแต่เปิดเครื่องแบบ 64 บิต (millis() ล้นทุก 49 วัน ใช้กับตัวจับเวลาปั๊มไม่ได้)
 uint64_t nowMs() { return (uint64_t)(esp_timer_get_time() / 1000); }
@@ -43,6 +45,16 @@ void persistChanges(uint64_t now) {
     settings::saveResting(resting);
     savedResting_ = resting;
   }
+  bool fanOff = cabinet_->control().heldOff(gl::kFan);
+  if (fanOff != savedFanOff_) {
+    settings::saveFanOff(fanOff);
+    savedFanOff_ = fanOff;
+  }
+  bool pumpOff = cabinet_->control().heldOff(gl::kPump);
+  if (pumpOff != savedPumpOff_) {
+    settings::savePumpOff(pumpOff);
+    savedPumpOff_ = pumpOff;
+  }
 }
 
 }  // namespace
@@ -54,6 +66,11 @@ void begin() {
   settings::Runtime saved = settings::loadRuntime();
   if (saved.estop) cabinet_->control().setEstop(true);          // หยุดฉุกเฉินต้องยังอยู่หลังไฟกลับ
   if (saved.resting) cabinet_->control().restoreRest(nowMs());  // พักปั๊มเต็มเวลาอีกรอบ
+  // ต้องอยู่หลัง setEstop เพราะหยุดฉุกเฉินล้างคำสั่งทั้งหมด
+  if (saved.fanOff) cabinet_->control().setManual(gl::kFan, false, 0);
+  if (saved.pumpOff) cabinet_->control().setManual(gl::kPump, false, 0);
+  savedFanOff_ = saved.fanOff;
+  savedPumpOff_ = saved.pumpOff;
   savedEstop_ = saved.estop;
   savedResting_ = saved.resting;
 }
@@ -126,6 +143,9 @@ bool applyConfig(const gl::Config& candidate) {
   persistChanges(nowMs());
   return true;
 }
+
+bool fanHeldOff() { return cabinet_->control().heldOff(gl::kFan); }
+bool pumpHeldOff() { return cabinet_->control().heldOff(gl::kPump); }
 
 const char* modeText() {
   const gl::Control& c = cabinet_->control();
