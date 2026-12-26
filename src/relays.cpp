@@ -15,6 +15,7 @@ void writePin(int pin, bool on) { digitalWrite(pin, (on ^ config::kRelayActiveLo
 }  // namespace
 
 void begin() {
+  allOff();  // ตั้งระดับ "ปิด" ก่อนเปิดขาเป็น OUTPUT ไม่งั้นขาเป็น LOW (= รีเลย์เปิด) ชั่วขณะ
   pinMode(config::kFanRelayPin, OUTPUT);
   pinMode(config::kPumpRelayPin, OUTPUT);
   allOff();

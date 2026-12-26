@@ -56,6 +56,7 @@ constexpr const char* kSetupApSsid = "Controller-Setup";
 constexpr const char* kSetupApPassword = "controller1";
 constexpr const char* kSetupApAddress = "192.168.4.1";
 constexpr uint32_t kWifiGiveUpMs = 90000;       // ต่อไม่ได้ 90 วินาที -> เปิด Wi-Fi สำหรับตั้งค่า
+constexpr uint32_t kSetupApKeepMs = 600000;     // กด Add Device แล้วเปิดค้างไว้ 10 นาที แม้ต่อ Wi-Fi ของที่ตู้ได้อยู่
 constexpr uint32_t kWifiRetryIntervalMs = 30000;
 
 }  // namespace config

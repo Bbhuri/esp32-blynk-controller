@@ -17,7 +17,8 @@ namespace menu {
 
 namespace {
 
-enum class Screen { Main, Live, Status, Edit };
+// Manual = หน้าดูสถานะการสั่งเอง, Control = หน้าเดียวกันแต่ปุ่มสั่งพัดลม/ปั๊มจริง (กันกดโดนตอนเลื่อนหน้า)
+enum class Screen { Main, Live, Status, Manual, Edit, Control };
 
 // ช่องที่แก้ได้ทั้งหมด: เกณฑ์ 4 ค่า, เวลารดน้ำ/ปั๊ม 3 ค่า, เวลารดน้ำ 6 ช่อง (เลื่อนดูทีละ 4 บรรทัด)
 enum Field : uint8_t {
@@ -38,6 +39,8 @@ char noticeLine_[2][21];
 bool addDeviceHandled_ = false;
 bool exitHoldHandled_ = false;
 bool setHoldHandled_ = false;
+bool controlSetHeld_ = false;         // หน้า Control: รอบก่อน Set ถูกกดอยู่ไหม (นับการกดสั้นตอนปล่อย)
+gl::Actuator controlTarget_ = gl::kFan;
 
 void notice(const char* l0, const char* l1, uint32_t now, uint32_t ms) {
   snprintf(noticeLine_[0], sizeof(noticeLine_[0]), "%s", l0);
@@ -143,7 +146,7 @@ void drawMain() {
     lcd_display::printLine(3, "Hold Exit 3s: resume");
     return;
   }
-  // (hold) = ผู้ใช้กดปิดค้างไว้จากเว็บ
+  // (hold) = ผู้ใช้กดปิดค้างไว้ (จากเว็บหรือหน้าตู้)
   lcd_display::printLine(2, relays::pumpIsOn() ? "Pump Status: On" : controller::pumpHeldOff() ? "Pump: Off (hold)" : "Pump Status: Off");
   lcd_display::printLine(3, relays::fanIsOn() ? "Fan Status : On" : controller::fanHeldOff() ? "Fan : Off (hold)" : "Fan Status : Off");
 }
@@ -191,6 +194,29 @@ void drawStatus() {
   lcd_display::printLine(3, controller::sensorsLost() ? "Sensors: LOST" : "Sensors: ok");
 }
 
+// หนึ่งบรรทัดต่ออุปกรณ์: เปิด/ปิดจริง และใครเป็นคนคุม เช่น ">Fan  Off  rest 45s"
+void drawControlRow(uint8_t row, gl::Actuator who, bool selected) {
+  bool isFan = who == gl::kFan;
+  uint32_t rest = isFan ? controller::fanWaitSeconds() : controller::restSeconds();
+  char why[12];
+  if (controller::estopActive()) snprintf(why, sizeof(why), "E-STOP");
+  else if (controller::isManual(who)) snprintf(why, sizeof(why), (isFan ? controller::fanHeldOff() : controller::pumpHeldOff()) ? "hold" : "manual");
+  else if (rest > 60) snprintf(why, sizeof(why), "rest %lum", (unsigned long)((rest + 59) / 60));
+  else if (rest > 0) snprintf(why, sizeof(why), "rest %lus", (unsigned long)rest);
+  else snprintf(why, sizeof(why), "auto");
+  char line[40];
+  snprintf(line, sizeof(line), "%c%-5s%-5s%s", selected ? '>' : ' ', isFan ? "Fan" : "Pump",
+           (isFan ? relays::fanIsOn() : relays::pumpIsOn()) ? "On" : "Off", why);
+  lcd_display::printLine(row, line);
+}
+
+void drawControl(bool active) {
+  lcd_display::printLine(0, active ? "Up=On  Down=Off" : "Manual control");
+  drawControlRow(1, gl::kFan, active && controlTarget_ == gl::kFan);
+  drawControlRow(2, gl::kPump, active && controlTarget_ == gl::kPump);
+  lcd_display::printLine(3, active ? "Set=next hold=Auto" : "Press Set to start");
+}
+
 void drawEdit() {
   if (millis() < invalidMessageUntilMs_) {
     lcd_display::printLine(0, "Invalid values!");
@@ -222,7 +248,9 @@ void draw() {
     case Screen::Main: drawMain(); break;
     case Screen::Live: drawLive(); break;
     case Screen::Status: drawStatus(); break;
+    case Screen::Manual: drawControl(false); break;
     case Screen::Edit: drawEdit(); break;
+    case Screen::Control: drawControl(true); break;
   }
 }
 
@@ -232,10 +260,8 @@ void handleAddDevice(uint32_t now) {
   if (!button.isHeld()) addDeviceHandled_ = false;
   if (button.isHeld() && !addDeviceHandled_ && button.heldMs() > config::kAddDeviceHoldMs) {
     addDeviceHandled_ = true;
-    wifi_service::startSetupAp();
-    char line[24];
-    snprintf(line, sizeof(line), "SSID:%s", config::kSetupApSsid);
-    notice("WiFi setup mode", line, now, config::kSetupApNoticeMs);
+    wifi_service::requestSetupAp();
+    notice("WiFi setup, join:", config::kSetupApSsid, now, config::kSetupApNoticeMs);
     showScreen(screen_);
   }
   button.takePress();  // ทิ้งเหตุการณ์กดสั้น
@@ -259,19 +285,25 @@ void handleExitHold(uint32_t now) {
 bool handleBrowse() {
   bool acted = false;
   if (buttons::upButton.takePress()) {
-    showScreen(screen_ == Screen::Main ? Screen::Status : screen_ == Screen::Live ? Screen::Main : Screen::Live);
+    showScreen(screen_ == Screen::Main ? Screen::Manual : screen_ == Screen::Manual ? Screen::Status : screen_ == Screen::Status ? Screen::Live : Screen::Main);
     acted = true;
   }
   if (buttons::downButton.takePress()) {
-    showScreen(screen_ == Screen::Main ? Screen::Live : screen_ == Screen::Live ? Screen::Status : Screen::Main);
+    showScreen(screen_ == Screen::Main ? Screen::Live : screen_ == Screen::Live ? Screen::Status : screen_ == Screen::Status ? Screen::Manual : Screen::Main);
     acted = true;
   }
   if (buttons::setButton.takePress()) {
-    loadDraft();
-    setHoldHandled_ = true;  // กด Set ค้างตอนเข้าหน้าแก้ ต้องไม่ถูกนับเป็นสั่งบันทึก
-    editField_ = 0;
-    invalidMessageUntilMs_ = 0;
-    showScreen(Screen::Edit);
+    setHoldHandled_ = true;  // การกดครั้งที่ใช้เข้าหน้า ต้องไม่ถูกนับเป็นคำสั่งในหน้านั้น (บันทึก/Auto)
+    if (screen_ == Screen::Manual) {
+      controlSetHeld_ = true;
+      controlTarget_ = gl::kFan;
+      showScreen(Screen::Control);
+    } else {
+      loadDraft();
+      editField_ = 0;
+      invalidMessageUntilMs_ = 0;
+      showScreen(Screen::Edit);
+    }
     acted = true;
   }
   buttons::exitButton.takePress();
@@ -318,6 +350,56 @@ bool handleEdit(uint32_t now) {
   return acted;
 }
 
+void sendManual(gl::ManualAction action, uint32_t now) {
+  char line[21];
+  switch (controller::manualCommand(controlTarget_, action)) {
+    case gl::ManualResult::Done: return;
+    case gl::ManualResult::Estop: notice("E-STOP is on", "Hold Exit 3s first", now, config::kUiMessageMs); return;
+    case gl::ManualResult::PumpResting:
+      snprintf(line, sizeof(line), "Wait %lu min", (unsigned long)((controller::restSeconds() + 59) / 60));
+      notice("Pump is resting", line, now, config::kUiMessageMs);
+      return;
+    case gl::ManualResult::FanResting:
+      snprintf(line, sizeof(line), "Wait %lu sec", (unsigned long)controller::fanWaitSeconds());
+      notice("Fan is resting", line, now, config::kUiMessageMs);
+      return;
+  }
+}
+
+// Up = เปิด, Down = ปิดค้าง, Set กดสั้น = สลับพัดลม/ปั๊ม, Set ค้าง = กลับเป็นอัตโนมัติ, Exit = ออก (คำสั่งยังมีผล)
+bool handleControl(uint32_t now) {
+  bool acted = false;
+  if (buttons::upButton.takePress()) {
+    sendManual(gl::ManualAction::On, now);
+    acted = true;
+  }
+  if (buttons::downButton.takePress()) {
+    sendManual(gl::ManualAction::Off, now);
+    acted = true;
+  }
+  Button& set = buttons::setButton;
+  set.takePress();  // ใช้จังหวะปล่อยแทน ไม่งั้นกดค้างจะสลับอุปกรณ์ก่อนแล้วสั่งผิดตัว
+  if (set.isHeld()) {
+    if (!setHoldHandled_ && set.heldMs() > config::kSaveHoldMs) {
+      setHoldHandled_ = true;
+      sendManual(gl::ManualAction::Auto, now);
+      acted = true;
+    }
+  } else {
+    if (controlSetHeld_ && !setHoldHandled_) {
+      controlTarget_ = controlTarget_ == gl::kFan ? gl::kPump : gl::kFan;
+      acted = true;
+    }
+    setHoldHandled_ = false;
+  }
+  controlSetHeld_ = set.isHeld();
+  if (buttons::exitButton.takePress() || (!acted && now - lastActivityMs_ > config::kUiIdleTimeoutMs)) {
+    showScreen(Screen::Main);
+    acted = true;
+  }
+  return acted;
+}
+
 }  // namespace
 
 void begin() {
@@ -331,7 +413,7 @@ void update() {
 
   handleAddDevice(now);
   handleExitHold(now);
-  bool acted = (screen_ == Screen::Edit) ? handleEdit(now) : handleBrowse();
+  bool acted = screen_ == Screen::Edit ? handleEdit(now) : screen_ == Screen::Control ? handleControl(now) : handleBrowse();
 
   if (acted) {
     lastActivityMs_ = now;

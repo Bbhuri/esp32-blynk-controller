@@ -11,6 +11,7 @@ void update();  // เรียกใน loop(): ต่อใหม่เมื�
 bool isConnected();
 bool isSetupApActive();
 void startSetupAp();                 // เปิด Wi-Fi ตั้งค่า (ไม่ลบ Wi-Fi เดิม)
+void requestSetupAp();               // ผู้ใช้กดปุ่มเปิดเอง: ไม่ปิดเองทันทีแม้ Wi-Fi ของที่ตู้ต่ออยู่
 String localIpString();              // IP ของบอร์ดในเครือข่ายที่ตู้
 
 // บันทึก Wi-Fi ของที่ตู้ลงแฟลช (มีผลหลังรีสตาร์ท) คืน false ถ้าค่าไม่ถูกต้อง

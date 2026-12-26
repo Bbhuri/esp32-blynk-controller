@@ -126,6 +126,20 @@ void Cabinet::handleConfig(const std::string& payload) {
   if (validate(c) == nullptr) control_.setConfig(c);  // ค่าไม่ถูกต้อง: คงค่าเดิม
 }
 
+ManualResult Cabinet::manual(Actuator who, ManualAction action, double durationS, uint64_t nowMs, int64_t epochSec,
+                             int tz) {
+  if (control_.estop()) return ManualResult::Estop;
+  bool on = action == ManualAction::On;
+  if (on && who == kPump && control_.resting(nowMs)) return ManualResult::PumpResting;
+  if (on && who == kFan && control_.fanWaitSeconds(nowMs) > 0) return ManualResult::FanResting;
+  if (action == ManualAction::Auto) control_.clearManual(who);
+  // เปิดเองมีเวลาหมดอายุ ปิดเองปิดค้างจนกว่าจะสั่งใหม่ (ถือว่าผู้ใช้ตั้งใจปิด)
+  else control_.setManual(who, on, on ? nowMs + (uint64_t)(durationS * 1000.0) : 0);
+  evaluate(nowMs, epochSec, tz);
+  publishState(nowMs, epochSec, tz);
+  return ManualResult::Done;
+}
+
 void Cabinet::handleCommand(const std::string& payload, uint64_t nowMs, int64_t epochSec, int tz) {
   JsonDocument doc;
   if (deserializeJson(doc, payload)) return;
@@ -144,20 +158,18 @@ void Cabinet::handleCommand(const std::string& payload, uint64_t nowMs, int64_t 
     control_.setEstop(strcmp(action, "on") == 0);
   } else if (strcmp(actuator, "fan") == 0 || strcmp(actuator, "pump") == 0) {
     Actuator who = strcmp(actuator, "fan") == 0 ? kFan : kPump;
-    if (control_.estop()) return ack(id, "failed", "อยู่ในโหมดหยุดฉุกเฉิน");
-    if (who == kPump && strcmp(action, "on") == 0 && control_.resting(nowMs)) return ack(id, "failed", "ปั๊มอยู่ในช่วงพัก");
-    uint32_t wait = control_.fanWaitSeconds(nowMs);
-    if (who == kFan && strcmp(action, "on") == 0 && wait > 0) {
-      char reason[96];
-      snprintf(reason, sizeof(reason), "พัดลมเพิ่งปิด รออีก %u วินาที", (unsigned)wait);
-      return ack(id, "failed", reason);
-    }
-    if (strcmp(action, "auto") == 0) control_.clearManual(who);
-    else {
-      double durationS = doc["duration_s"] | (control_.config().manualMinutes * 60.0);
-      bool on = strcmp(action, "on") == 0;
-      // เปิดเองมีเวลาหมดอายุ ปิดเองปิดค้างจนกว่าจะสั่งใหม่ (ถือว่าผู้ใช้ตั้งใจปิด)
-      control_.setManual(who, on, on ? nowMs + (uint64_t)(durationS * 1000.0) : 0);
+    ManualAction act = strcmp(action, "auto") == 0 ? ManualAction::Auto : strcmp(action, "on") == 0 ? ManualAction::On : ManualAction::Off;
+    double durationS = doc["duration_s"] | (control_.config().manualMinutes * 60.0);
+    switch (manual(who, act, durationS, nowMs, epochSec, tz)) {
+      case ManualResult::Estop: return ack(id, "failed", "อยู่ในโหมดหยุดฉุกเฉิน");
+      case ManualResult::PumpResting: return ack(id, "failed", "ปั๊มอยู่ในช่วงพัก");
+      case ManualResult::FanResting: {
+        uint32_t wait = control_.fanWaitSeconds(nowMs);
+        char reason[96];
+        snprintf(reason, sizeof(reason), "พัดลมเพิ่งปิด รออีก %u วินาที", (unsigned)wait);
+        return ack(id, "failed", reason);
+      }
+      case ManualResult::Done: return ack(id, "done", "");
     }
   } else {
     return ack(id, "failed", "ไม่รู้จักอุปกรณ์");

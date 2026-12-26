@@ -27,6 +27,9 @@ struct SensorSample {
   float humidityPct;
 };
 
+enum class ManualAction : uint8_t { Auto, Off, On };
+enum class ManualResult : uint8_t { Done, Estop, PumpResting, FanResting };  // นอกจาก Done คือถูกปฏิเสธ
+
 // เซิร์ฟเวอร์นับว่าตู้ออฟไลน์เมื่อไม่ได้ state เกิน 8 วินาที จึงต้องส่งถี่กว่านั้นเสมอ ไม่ให้ผู้ใช้ตั้งเอง
 constexpr uint32_t kStateIntervalMs = 3000;
 
@@ -50,6 +53,10 @@ class Cabinet {
   // แก้ค่าตั้งที่หน้าตู้ แล้วส่งค่าไปเซิร์ฟเวอร์เมื่อออนไลน์ คืน false ถ้าไม่ผ่านการตรวจ
   // epochSec <= 0 (นาฬิกายังไม่ตรง) ก็แก้ได้ โดยเวลาแก้จะเป็นค่าเดิม + 1
   bool setLocalConfig(const Config& config, int64_t epochSec);
+
+  // ผู้ใช้สั่งพัดลม/ปั๊มเอง ใช้กฎเดียวกันทั้งจากเว็บและปุ่มหน้าตู้ (ปุ่มหน้าตู้ไม่ต้องมีนาฬิกา)
+  // On มีผล durationS วินาที, Off ปิดค้างจนกว่าจะสั่งใหม่, Auto คืนให้กฎอัตโนมัติ
+  ManualResult manual(Actuator who, ManualAction action, double durationS, uint64_t nowMs, int64_t epochSec, int tz);
 
   Control& control() { return control_; }
   size_t outboxSize() const { return outbox_.size(); }

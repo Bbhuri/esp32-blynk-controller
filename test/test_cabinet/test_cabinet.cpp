@@ -161,6 +161,39 @@ void test_manual_off_stays_off_until_released() {
   TEST_ASSERT_TRUE(c.control().fan());
 }
 
+void test_panel_manual_works_without_clock_or_server() {
+  Fake t; Cabinet c(&t);
+  SensorSample s = good(30, 50);  // เย็นและชื้นพอ: อัตโนมัติปิดทั้งคู่
+  c.tick(0, 0, 420, &s, 1);
+  TEST_ASSERT_TRUE(c.manual(kFan, ManualAction::On, 300, 1000, 0, 420) == ManualResult::Done);
+  TEST_ASSERT_TRUE(c.manual(kPump, ManualAction::On, 300, 1000, 0, 420) == ManualResult::Done);
+  TEST_ASSERT_TRUE(c.control().fan() && c.control().pump());  // มีผลทันที
+  c.run(301000, 0, 420);
+  TEST_ASSERT_FALSE(c.control().fan() || c.control().pump());  // ครบเวลาแล้วกลับเป็นอัตโนมัติ
+  TEST_ASSERT_FALSE(c.control().hasManual(kFan));
+}
+
+void test_panel_manual_follows_safety_rules() {
+  Fake t; Cabinet c(&t);
+  Config cfg = defaultConfig(); cfg.maxRunMinutes = 1;
+  c.setLocalConfig(cfg, 0);
+  SensorSample s = good(30, 50);
+  c.tick(0, 0, 420, &s, 1);
+  c.manual(kFan, ManualAction::On, 300, 1000, 0, 420);
+  c.manual(kFan, ManualAction::Off, 0, 2000, 0, 420);
+  TEST_ASSERT_TRUE(c.control().heldOff(kFan));
+  TEST_ASSERT_TRUE(c.manual(kFan, ManualAction::On, 300, 3000, 0, 420) == ManualResult::FanResting);
+  TEST_ASSERT_TRUE(c.manual(kFan, ManualAction::Auto, 0, 3000, 0, 420) == ManualResult::Done);
+  TEST_ASSERT_FALSE(c.control().hasManual(kFan));
+  c.manual(kPump, ManualAction::On, 300, 3000, 0, 420);
+  c.run(63000, 0, 420);  // ปั๊มครบเวลาสูงสุด ถูกตัดแม้ผู้ใช้สั่งเปิด
+  TEST_ASSERT_FALSE(c.control().pump());
+  TEST_ASSERT_TRUE(c.manual(kPump, ManualAction::On, 300, 64000, 0, 420) == ManualResult::PumpResting);
+  c.control().setEstop(true);
+  TEST_ASSERT_TRUE(c.manual(kFan, ManualAction::On, 300, 900000, 0, 420) == ManualResult::Estop);
+  TEST_ASSERT_FALSE(c.control().fan());
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_newer_config_applies_older_is_ignored);
@@ -175,5 +208,7 @@ int main(int, char**) {
   RUN_TEST(test_command_flow_and_dedupe);
   RUN_TEST(test_fan_on_is_refused_while_resting);
   RUN_TEST(test_manual_off_stays_off_until_released);
+  RUN_TEST(test_panel_manual_works_without_clock_or_server);
+  RUN_TEST(test_panel_manual_follows_safety_rules);
   return UNITY_END();
 }

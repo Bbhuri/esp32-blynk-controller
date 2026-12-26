@@ -158,8 +158,20 @@ uint32_t restSeconds() { return cabinet_->control().lockedSeconds(nowMs()); }
 bool sensorsLost() { return cabinet_->control().sensorsLost(); }
 bool serverOnline() { return cabinet_->serverOnline(); }
 
+gl::ManualResult manualCommand(gl::Actuator who, gl::ManualAction action) {
+  uint64_t t = nowMs();
+  gl::ManualResult result = cabinet_->manual(who, action, currentConfig().manualMinutes * 60.0, t, time_sync::epochSec(),
+                                             time_sync::kTzOffsetMin);
+  applyOutputs();
+  persistChanges(t);
+  return result;
+}
+bool isManual(gl::Actuator who) { return cabinet_->control().hasManual(who); }
+uint32_t fanWaitSeconds() { return cabinet_->control().fanWaitSeconds(nowMs()); }
+
 void setEstop(bool on) {
   cabinet_->control().setEstop(on);
+  if (on) relays::allOff();  // ปิดก่อนเลย เพราะ update() อ่านเซนเซอร์ก่อน (เซนเซอร์ไม่ตอบจะช้าเกิน 1 วินาที)
   // ตัดสินใจและสั่งรีเลย์ทันที ไม่รอรอบอ่านเซนเซอร์ถัดไป
   hasPolled_ = false;
   update();

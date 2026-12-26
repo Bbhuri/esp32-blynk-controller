@@ -12,6 +12,8 @@ namespace {
 String ssid_;
 String password_;
 bool setupApActive_ = false;
+bool setupApRequested_ = false;
+uint32_t setupApRequestedMs_ = 0;
 uint32_t downSinceMs_ = 0;  // เวลาที่เริ่มไม่มีเครือข่าย (นับใหม่ทุกครั้งที่หลุด ไม่ใช่นับจากบูต)
 uint32_t lastRetryMs_ = 0;
 
@@ -51,8 +53,10 @@ void update() {
   if (connected) downSinceMs_ = now;
   if (!connected && !setupApActive_ && now - downSinceMs_ > config::kWifiGiveUpMs) startSetupAp();
 
+  if (setupApRequested_ && now - setupApRequestedMs_ > config::kSetupApKeepMs) setupApRequested_ = false;
+
   // ต่อ Wi-Fi ของที่ตู้ได้แล้ว -> ปิด Wi-Fi ตั้งค่า
-  if (connected && setupApActive_ && ssid_.length() > 0) {
+  if (connected && setupApActive_ && !setupApRequested_ && ssid_.length() > 0) {
     setupApActive_ = false;
     WiFi.softAPdisconnect(true);
     WiFi.mode(WIFI_STA);
@@ -76,6 +80,12 @@ void startSetupAp() {
   WiFi.softAP(config::kSetupApSsid, config::kSetupApPassword);
   Serial.printf("เปิด Wi-Fi ตั้งค่า: %s (รหัส %s) -> http://%s/wifi\n", config::kSetupApSsid,
                 config::kSetupApPassword, config::kSetupApAddress);
+}
+
+void requestSetupAp() {
+  setupApRequested_ = true;
+  setupApRequestedMs_ = millis();
+  startSetupAp();
 }
 
 String localIpString() { return WiFi.localIP().toString(); }
