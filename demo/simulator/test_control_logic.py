@@ -26,6 +26,20 @@ class ControlLogicTest(unittest.TestCase):
         c.step(70, DAY + "10:01", 34, 50, False)
         self.assertTrue(c.fan)
 
+    def test_watering_length_change_applies_to_current_round(self):
+        for minutes in (5, 2):
+            c = Controller()
+            c.config.update({"water_minutes": 10, "max_run_minutes": 15})
+            c.step(0, DAY + "07:00", 30, 50, False)
+            c.config["water_minutes"] = minutes
+            c.step(180, DAY + "07:03", 30, 50, False)
+            self.assertEqual(c.pump, minutes > 3)
+            c.step(300, DAY + "07:05", 30, 50, False)
+            self.assertFalse(c.pump)
+            c.config["water_minutes"] = 14
+            c.step(301, DAY + "07:05", 30, 50, False)
+            self.assertFalse(c.pump)
+
     def test_scheduled_watering_even_when_sensors_lost(self):
         c = Controller()
         c.step(0, DAY + "07:00", None, None, True)

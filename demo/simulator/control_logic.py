@@ -31,7 +31,7 @@ class Controller:
     fan_waiting: bool = False  # กฎอัตโนมัติอยากเปิดแต่ยังพักอยู่
     pump_since: float | None = None
     locked_until: float = 0.0
-    watering_until: float = 0.0
+    watering_since: float | None = None  # รอบรดตามเวลาเริ่มเมื่อไร (None = ไม่ได้อยู่ในรอบ)
     last_water_key: str = ""
     sensors_lost: bool = False
     events: list = field(default_factory=list)  # เหตุการณ์เปิด/ปิดที่ยังไม่ถูกส่ง ผู้เรียกเป็นคนดึงออก
@@ -66,7 +66,10 @@ class Controller:
         # เวลารดน้ำเช้า-เย็น (เริ่มครั้งเดียวต่อรอบเวลา)
         if clock[-5:] in cfg["water_times"] and clock != self.last_water_key:
             self.last_water_key = clock
-            self.watering_until = now + cfg["water_minutes"] * 60
+            self.watering_since = now
+        # เวลาจบคิดจากค่าตั้งปัจจุบัน แก้ระหว่างรดจึงมีผลทันที แต่รอบที่จบแล้วไม่กลับมา
+        if self.watering_since is not None and now >= self.watering_since + cfg["water_minutes"] * 60:
+            self.watering_since = None
 
         if sensors_lost:
             fan_auto, self.humidity_demand = False, False
@@ -81,7 +84,7 @@ class Controller:
                 self.humidity_demand = True
             elif hum > cfg["pump_off_hum"]:
                 self.humidity_demand = False
-        pump_auto = self.humidity_demand or now < self.watering_until
+        pump_auto = self.humidity_demand or self.watering_since is not None
 
         fan = self.manual["fan"][0] if "fan" in self.manual else fan_auto
         pump = self.manual["pump"][0] if "pump" in self.manual else pump_auto
@@ -91,7 +94,7 @@ class Controller:
         if self.pump and self.pump_since is not None and now - self.pump_since >= cfg["max_run_minutes"] * 60:
             cut = True
             self.locked_until = now + cfg["rest_minutes"] * 60
-            self.watering_until = 0.0
+            self.watering_since = None
             self.manual.pop("pump", None)
             alerts.append(("pump_cutoff", f"ตัดปั๊ม: ทำงานครบ {cfg['max_run_minutes']:g} นาที พัก {cfg['rest_minutes']:g} นาที"))
         if cut or now < self.locked_until:  # cut: ต้องหยุดอย่างน้อยหนึ่งรอบแม้ตั้งพัก 0 นาที
@@ -142,7 +145,7 @@ class Controller:
             elif "pump" in self.manual:
                 add("pump", pump, "manual")
             elif pump:
-                scheduled = now < self.watering_until
+                scheduled = self.watering_since is not None
                 self.pump_on_reason = "schedule" if scheduled else "humidity_low"
                 add("pump", pump, self.pump_on_reason, clock[-5:] if scheduled else f"{hum:.1f}")
             else:

@@ -32,11 +32,11 @@ class Button {
 
 namespace buttons {
 
-extern Button setButton;
+extern Button okButton;
 extern Button upButton;
 extern Button downButton;
 extern Button exitButton;
-extern Button addDeviceButton;
+extern Button fanPumpButton;  // ป้ายเดิมบนตู้เขียน Add Device
 
 void begin();   // เริ่มทุกปุ่ม
 void update();  // อัปเดตทุกปุ่ม

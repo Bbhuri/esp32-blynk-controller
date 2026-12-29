@@ -37,6 +37,15 @@ uint32_t Control::fanWaitSeconds(uint64_t nowMs) const {
   return nowMs < until ? (uint32_t)((until - nowMs + 999) / 1000) : 0;
 }
 
+uint32_t Control::manualSeconds(Actuator who, uint64_t nowMs) const {
+  const Manual& m = manual_[who];
+  return m.active && m.on && nowMs < m.expiresAtMs ? (uint32_t)((m.expiresAtMs - nowMs + 999) / 1000) : 0;
+}
+
+uint32_t Control::wateringSeconds(uint64_t nowMs) const {
+  return watering_ && nowMs < wateringEndMs() ? (uint32_t)((wateringEndMs() - nowMs + 999) / 1000) : 0;
+}
+
 const char* Control::mode(uint64_t nowMs) const {
   if (estop_) return "หยุดฉุกเฉิน";
   if (nowMs < lockedUntilMs_) return "ปั๊มพัก";
@@ -101,10 +110,14 @@ void Control::step(uint64_t now, const ClockInfo& clock, const Reading& r) {
                  estop_ ? "หยุดฉุกเฉินอยู่" : heldOff(kPump) ? "ผู้ใช้ปิดปั๊มไว้" : "ปั๊มอยู่ในช่วงพัก");
         addAlert("watering_skipped", text);
       } else {
-        wateringUntilMs_ = now + (uint64_t)(cfg.waterMinutes * 60000.0f);
+        watering_ = true;
+        wateringSinceMs_ = now;
       }
     }
   }
+
+  // จบรอบแล้วจบเลย: เพิ่มเวลารดทีหลังไม่ปลุกรอบที่จบไปแล้ว
+  if (watering_ && now >= wateringEndMs()) watering_ = false;
 
   bool fanAuto;
   if (r.lost) {
@@ -117,7 +130,7 @@ void Control::step(uint64_t now, const ClockInfo& clock, const Reading& r) {
     if (r.humidityPct < cfg.pumpOnHumidityPct) humidityDemand_ = true;
     else if (r.humidityPct > cfg.pumpOffHumidityPct) humidityDemand_ = false;
   }
-  bool pumpAuto = humidityDemand_ || now < wateringUntilMs_;
+  bool pumpAuto = humidityDemand_ || watering_;
 
   bool fan = manual_[kFan].active ? manual_[kFan].on : fanAuto;
   bool pump = manual_[kPump].active ? manual_[kPump].on : pumpAuto;
@@ -127,7 +140,7 @@ void Control::step(uint64_t now, const ClockInfo& clock, const Reading& r) {
   if (pump_ && pumpSinceValid_ && now - pumpSinceMs_ >= (uint64_t)(cfg.maxRunMinutes * 60000.0f)) {
     cut = true;
     lockedUntilMs_ = now + (uint64_t)(cfg.restMinutes * 60000.0f);
-    wateringUntilMs_ = 0;
+    watering_ = false;
     manual_[kPump].active = false;
     snprintf(text, sizeof(text), "ตัดปั๊ม: ทำงานครบ %g นาที พัก %g นาที", cfg.maxRunMinutes, cfg.restMinutes);
     addAlert("pump_cutoff", text);
@@ -148,7 +161,7 @@ void Control::step(uint64_t now, const ClockInfo& clock, const Reading& r) {
     pumpSinceValid_ = true;
   }
   if (!pump) pumpSinceValid_ = false;
-  record(fan, pump, now, minuteOfDay, r, expired, cut);
+  record(fan, pump, minuteOfDay, r, expired, cut);
   if (fan_ && !fan) {
     fanStopped_ = true;
     fanOffAtMs_ = now;
@@ -157,7 +170,7 @@ void Control::step(uint64_t now, const ClockInfo& clock, const Reading& r) {
   pump_ = pump;
 }
 
-void Control::record(bool fan, bool pump, uint64_t now, int minuteOfDay, const Reading& r, const bool expired[2],
+void Control::record(bool fan, bool pump, int minuteOfDay, const Reading& r, const bool expired[2],
                      bool cut) {
   char detail[12];
   if (fan != fan_) {
@@ -178,7 +191,7 @@ void Control::record(bool fan, bool pump, uint64_t now, int minuteOfDay, const R
     } else if (expired[kPump]) addEvent(kPump, pump, "manual_end", "");
     else if (manual_[kPump].active) addEvent(kPump, pump, "manual", "");
     else if (pump) {
-      bool scheduled = now < wateringUntilMs_;
+      bool scheduled = watering_;
       copyText(pumpOnReason_, sizeof(pumpOnReason_), scheduled ? "schedule" : "humidity_low");
       if (scheduled) snprintf(detail, sizeof(detail), "%02d:%02d", minuteOfDay / 60, minuteOfDay % 60);
       else snprintf(detail, sizeof(detail), "%.1f", r.humidityPct);

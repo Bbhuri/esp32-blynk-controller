@@ -3,6 +3,8 @@
 #include <math.h>
 #include <string.h>
 
+#include <initializer_list>
+
 #include "config_model.h"
 #include "control.h"
 
@@ -96,6 +98,31 @@ void test_schedule_starts_once_per_minute() {
   TEST_ASSERT_FALSE(c.pump());
   c.step(sec(400), at(7, 0, 1), ok(30, 50));  // วันถัดไปเริ่มใหม่
   TEST_ASSERT_TRUE(c.pump());
+}
+
+void test_watering_length_change_applies_to_current_round() {
+  for (float minutes : {5.0f, 8.0f, 2.0f}) {  // เริ่มรด 10 นาที ผ่านไป 3 นาทีแล้วแก้
+    Config cfg = defaultConfig();
+    cfg.waterMinutes = 10; cfg.maxRunMinutes = 15;
+    Control c(cfg);
+    c.step(0, at(7, 0), ok(30, 50));
+    c.step(sec(180), at(7, 3), ok(30, 50));
+    TEST_ASSERT_EQUAL(420, c.wateringSeconds(sec(180)));
+    cfg.waterMinutes = minutes;
+    c.setConfig(cfg);
+    c.step(sec(181), at(7, 3), ok(30, 50));
+    TEST_ASSERT_EQUAL(minutes > 3, c.pump());  // สั้นกว่าที่รดไปแล้ว = หยุดเลย
+    if (minutes > 3) {
+      c.step(sec(minutes * 60 - 1), at(7, 4), ok(30, 50));
+      TEST_ASSERT_TRUE(c.pump());
+      c.step(sec(minutes * 60), at(7, 5), ok(30, 50));
+    }
+    TEST_ASSERT_FALSE(c.pump());
+    cfg.waterMinutes = 14;  // รอบที่จบแล้วไม่กลับมารดต่อ
+    c.setConfig(cfg);
+    c.step(sec(minutes * 60 + 181), at(7, 9), ok(30, 50));
+    TEST_ASSERT_FALSE(c.pump());
+  }
 }
 
 void test_no_schedule_without_clock() {
@@ -229,6 +256,7 @@ int main(int, char**) {
   RUN_TEST(test_fan_hysteresis_and_events);
   RUN_TEST(test_pump_schedule_vs_humidity);
   RUN_TEST(test_schedule_starts_once_per_minute);
+  RUN_TEST(test_watering_length_change_applies_to_current_round);
   RUN_TEST(test_no_schedule_without_clock);
   RUN_TEST(test_cutoff_then_rest);
   RUN_TEST(test_cutoff_with_zero_rest_stops_one_round);

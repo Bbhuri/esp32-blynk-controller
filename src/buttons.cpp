@@ -56,14 +56,14 @@ bool Button::takeRepeat() {
 
 namespace buttons {
 
-Button setButton(config::kButtonSetPin, "Set/Ok");
-Button upButton(config::kButtonUpPin, "Up/+");
-Button downButton(config::kButtonDownPin, "Down/-");
+Button okButton(config::kButtonOkPin, "OK");
+Button upButton(config::kButtonUpPin, "Up");
+Button downButton(config::kButtonDownPin, "Down");
 Button exitButton(config::kButtonExitPin, "Exit");
-Button addDeviceButton(config::kButtonAddDevicePin, "Add Device");
+Button fanPumpButton(config::kButtonFanPumpPin, "Fan/Pump");
 
 namespace {
-Button* const all_[] = {&setButton, &upButton, &downButton, &exitButton, &addDeviceButton};
+Button* const all_[] = {&okButton, &upButton, &downButton, &exitButton, &fanPumpButton};
 }
 
 void begin() {

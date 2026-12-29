@@ -144,9 +144,6 @@ bool applyConfig(const gl::Config& candidate) {
   return true;
 }
 
-bool fanHeldOff() { return cabinet_->control().heldOff(gl::kFan); }
-bool pumpHeldOff() { return cabinet_->control().heldOff(gl::kPump); }
-
 const char* modeText() {
   const gl::Control& c = cabinet_->control();
   if (c.estop()) return "E-STOP";
@@ -154,8 +151,6 @@ const char* modeText() {
   if (c.hasManual(gl::kFan) || c.hasManual(gl::kPump)) return "Manual";
   return "Auto";
 }
-uint32_t restSeconds() { return cabinet_->control().lockedSeconds(nowMs()); }
-bool sensorsLost() { return cabinet_->control().sensorsLost(); }
 bool serverOnline() { return cabinet_->serverOnline(); }
 
 gl::ManualResult manualCommand(gl::Actuator who, gl::ManualAction action) {
@@ -166,8 +161,7 @@ gl::ManualResult manualCommand(gl::Actuator who, gl::ManualAction action) {
   persistChanges(t);
   return result;
 }
-bool isManual(gl::Actuator who) { return cabinet_->control().hasManual(who); }
-uint32_t fanWaitSeconds() { return cabinet_->control().fanWaitSeconds(nowMs()); }
+void fillPanelView(gl::PanelView& view) { gl::fillFromControl(view, cabinet_->control(), nowMs()); }
 
 void setEstop(bool on) {
   cabinet_->control().setEstop(on);

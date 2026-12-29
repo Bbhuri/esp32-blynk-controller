@@ -67,6 +67,10 @@ class Control {
   bool resting(uint64_t nowMs) const { return nowMs < lockedUntilMs_; }
   // พัดลมเพิ่งปิด: อีกกี่วินาทีจึงเปิดใหม่ได้ (ปัดขึ้น, 0 = เปิดได้)
   uint32_t fanWaitSeconds(uint64_t nowMs) const;
+  // ผู้ใช้กดเปิดไว้ เหลืออีกกี่วินาที (0 = ไม่ได้กดเปิด)
+  uint32_t manualSeconds(Actuator who, uint64_t nowMs) const;
+  // รอบรดตามเวลาเหลืออีกกี่วินาที (0 = ไม่ได้อยู่ในรอบ)
+  uint32_t wateringSeconds(uint64_t nowMs) const;
   bool sensorsLost() const { return sensorsLost_; }
   const char* mode(uint64_t nowMs) const;  // ข้อความภาษาไทยสำหรับหน้าจอ/สถานะ
 
@@ -75,6 +79,7 @@ class Control {
   int takeAlerts(Alert* out, int max);
 
  private:
+  uint64_t wateringEndMs() const { return wateringSinceMs_ + (uint64_t)(config_.waterMinutes * 60000.0f); }
   struct Manual {
     bool active;
     bool on;
@@ -83,7 +88,7 @@ class Control {
 
   void addEvent(Actuator who, bool on, const char* reason, const char* detail);
   void addAlert(const char* type, const char* message);
-  void record(bool fan, bool pump, uint64_t now, int minuteOfDay, const Reading& r, const bool expired[2], bool cut);
+  void record(bool fan, bool pump, int minuteOfDay, const Reading& r, const bool expired[2], bool cut);
 
   Config config_;
   bool estop_ = false;
@@ -97,7 +102,8 @@ class Control {
   bool pumpSinceValid_ = false;
   uint64_t pumpSinceMs_ = 0;
   uint64_t lockedUntilMs_ = 0;
-  uint64_t wateringUntilMs_ = 0;
+  bool watering_ = false;         // อยู่ในรอบรดตามเวลา
+  uint64_t wateringSinceMs_ = 0;  // รอบนี้เริ่มเมื่อไร (เวลาจบคิดจากค่าตั้งปัจจุบัน แก้ระหว่างรดจึงมีผลทันที)
   int64_t lastWaterMinute_ = -1;
   bool sensorsLost_ = false;
   char pumpOnReason_[16];

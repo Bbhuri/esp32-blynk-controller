@@ -33,30 +33,23 @@ constexpr uint8_t kLcdRows = 4;
 constexpr uint32_t kLcdRefreshMs = 500;
 
 // ---------- ปุ่ม (ต่อลง GND, INPUT_PULLUP) ----------
-constexpr int kButtonSetPin = 33;        // Set/Ok       (ยืนยันจากหน้างาน)
-constexpr int kButtonAddDevicePin = 32;  // Add Device   (ยืนยันจากหน้างาน)
-constexpr int kButtonUpPin = 25;         // Up/+         (อนุมาน)
-constexpr int kButtonDownPin = 26;       // Down/-       (อนุมาน)
-constexpr int kButtonExitPin = 27;       // Exit         (อนุมาน)
+// เรียงตามตำแหน่งบนตู้จากซ้ายไปขวา (ขาตรวจกับตู้จริงแล้ว หน้าที่ปุ่มเรียงใหม่ 2026-12-29)
+constexpr int kButtonFanPumpPin = 32;  // 1: Fan/Pump  (ป้ายเดิม Add Device)
+constexpr int kButtonUpPin = 33;       // 2: Up        (ป้ายเดิม Set/Ok)
+constexpr int kButtonDownPin = 25;     // 3: Down      (ป้ายเดิม Up/+)
+constexpr int kButtonOkPin = 26;       // 4: OK        (ป้ายเดิม Down/-)
+constexpr int kButtonExitPin = 27;     // 5: Exit
 constexpr uint32_t kButtonDebounceMs = 30;
 constexpr uint32_t kButtonRepeatDelayMs = 500;
 constexpr uint32_t kButtonRepeatIntervalMs = 120;
-constexpr uint32_t kAddDeviceHoldMs = 3000;
 constexpr uint32_t kEstopHoldMs = 3000;       // กด Exit ค้าง 3 วินาที = เปิด/ยกเลิกหยุดฉุกเฉิน
-constexpr uint32_t kSaveHoldMs = 1500;        // กด Set ค้างในหน้าแก้ค่า = บันทึกทันที
-
-// ---------- เมนูหน้าตู้ ----------
-constexpr uint32_t kUiIdleTimeoutMs = 30000;
-constexpr uint32_t kUiMessageMs = 2000;
-constexpr uint32_t kSetupApNoticeMs = 15000;
-constexpr float kEditStep = 0.5f;
 
 // ---------- Wi-Fi ----------
 constexpr const char* kSetupApSsid = "Controller-Setup";
 constexpr const char* kSetupApPassword = "controller1";
 constexpr const char* kSetupApAddress = "192.168.4.1";
 constexpr uint32_t kWifiGiveUpMs = 90000;       // ต่อไม่ได้ 90 วินาที -> เปิด Wi-Fi สำหรับตั้งค่า
-constexpr uint32_t kSetupApKeepMs = 600000;     // กด Add Device แล้วเปิดค้างไว้ 10 นาที แม้ต่อ Wi-Fi ของที่ตู้ได้อยู่
+constexpr uint32_t kSetupApKeepMs = 600000;     // เลือก Add Device ในหน้าตั้งค่าแล้วเปิดค้างไว้ 10 นาที แม้ต่อ Wi-Fi ของที่ตู้ได้อยู่
 constexpr uint32_t kWifiRetryIntervalMs = 30000;
 
 }  // namespace config
