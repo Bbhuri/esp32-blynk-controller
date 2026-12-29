@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="th"><head><meta charset="utf-8"><title>ป้ายหน้าตู้ควบคุมโรงเรือน</title>
+<style>
+@page{size:A4;margin:12mm}
+*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+body{margin:0;font-family:"Sarabun","Thonburi","Noto Sans Thai","Leelawadee UI",sans-serif;color:#000;font-size:12pt;line-height:1.45}
+section{break-after:page}section:last-child{break-after:auto}
+h1{font-size:17pt;margin:0 0 2mm}h2{font-size:13pt;margin:7mm 0 2mm}p{margin:0 0 2mm}
+.note{font-size:10.5pt;color:#333}
+.row{display:flex;gap:0;margin-top:3mm}
+.b{width:36mm;height:26mm;border:.3mm dashed #777;text-align:center;display:flex;flex-direction:column;justify-content:center;line-height:1.2}
+.b b{font-size:17pt}.b .a{font-size:24pt;line-height:1}.b span{font-size:11pt;margin-top:1mm}
+.b small{font-size:8.5pt;font-weight:bold}
+.stop{background:#c62828;color:#fff}
+.num{display:flex}.num div{width:36mm;text-align:center;font-size:9.5pt;color:#333}
+.sign{border:.6mm solid #000;border-radius:3mm;padding:5mm 6mm;margin-top:3mm}
+.sign h1{text-align:center}
+table{border-collapse:collapse;width:100%}td,th{border:.25mm solid #555;padding:1.3mm 2.5mm;text-align:left;vertical-align:top}
+th{background:#eee}.m{font-family:Menlo,Consolas,monospace;font-weight:bold;white-space:nowrap}
+.warn{border:.8mm solid #c62828;border-radius:2mm;padding:2.5mm 4mm;margin-top:4mm;font-size:12.5pt}
+</style></head><body>
+
+<section>
+<h1>1. ป้ายปุ่ม</h1>
+<p class="note">พิมพ์ A4 ที่ขนาด 100% (Actual size) ตัดตามเส้นประ ป้ายละ 36 × 26 มม. <b>วัดช่องว่างเหนือปุ่มจริงก่อนตัด</b> ถ้าไม่พอดีให้ย่อหรือขยายตอนพิมพ์</p>
+<div class="row">
+<div class="b"><b>Fan/Pump</b><span>พัดลม / ปั๊ม</span></div>
+<div class="b"><b class="a">▲</b><span>ขึ้น / เพิ่ม</span></div>
+<div class="b"><b class="a">▼</b><span>ลง / ลด</span></div>
+<div class="b"><b>OK</b><span>ตกลง</span></div>
+<div class="b stop"><b>Exit</b><span>ออก</span><small>ค้าง 3 วิ = หยุดฉุกเฉิน</small></div>
+</div>
+<div class="num"><div>ปุ่มที่ 1 (ซ้ายสุด)</div><div>ปุ่มที่ 2</div><div>ปุ่มที่ 3</div><div>ปุ่มที่ 4</div><div>ปุ่มที่ 5 (ขวาสุด)</div></div>
+
+<h2>ป้ายเดิมที่ต้องเปลี่ยน</h2>
+<table><tr><th>ปุ่ม (จากซ้าย)</th><th>ป้ายเดิม</th><th>ป้ายใหม่</th></tr>
+<tr><td>1</td><td>Add Device</td><td><b>Fan/Pump</b></td></tr>
+<tr><td>2</td><td>Set/Ok</td><td><b>▲</b></td></tr>
+<tr><td>3</td><td>Up/+</td><td><b>▼</b></td></tr>
+<tr><td>4</td><td>Down/-</td><td><b>OK</b></td></tr>
+<tr><td>5</td><td>Exit</td><td><b>Exit</b> (เพิ่มคำว่า ค้าง 3 วิ = หยุดฉุกเฉิน)</td></tr></table>
+<div class="warn"><b>ทำป้ายไว้ก่อนได้ แต่อย่าเพิ่งติด</b> ให้ติดวันเดียวกับที่ลงโปรแกรมใหม่ เพราะปุ่มที่ 1–4 จะเปลี่ยนหน้าที่ในวันนั้น ถ้าติดก่อนจะกดผิดปุ่ม<br>ไม่ต้องสลับสายปุ่ม เปลี่ยนแค่ป้าย</div>
+</section>
+
+<section>
+<div class="sign">
+<h1>วิธีใช้ตู้ควบคุม</h1>
+<table>
+<tr><th style="width:38%">อยากทำ</th><th>กด</th></tr>
+<tr><td>เปิดพัดลม</td><td>Fan/Pump → OK → OK</td></tr>
+<tr><td>ปิดพัดลม (ปิดค้าง)</td><td>Fan/Pump → OK → ▼ → OK</td></tr>
+<tr><td>พัดลมกลับเป็นอัตโนมัติ</td><td>Fan/Pump → OK → ▼ → ▼ → OK</td></tr>
+<tr><td>เปิดปั๊ม</td><td>Fan/Pump → ▼ → OK → OK</td></tr>
+<tr><td>ปิดปั๊ม (ปิดค้าง)</td><td>Fan/Pump → ▼ → OK → ▼ → OK</td></tr>
+<tr><td>ปั๊มกลับเป็นอัตโนมัติ</td><td>Fan/Pump → ▼ → OK → ▼ → ▼ → OK</td></tr>
+<tr><td>ดูข้อมูลหน้าอื่น</td><td>▲ หรือ ▼ (เลขหน้าอยู่มุมขวาบน)</td></tr>
+<tr><td>ตั้งค่า / ตั้ง Wi-Fi</td><td>▲ หรือ ▼ จนถึงหน้า 4/4 → OK</td></tr>
+<tr><td>กลับหน้าหลัก</td><td>กด Exit ซ้ำจนถึงหน้า 1/4</td></tr>
+</table>
+<p style="margin-top:3mm">เริ่มกดจากหน้าหลัก (1/4)<br><b>ปิดค้าง (HOLD)</b> จะไม่เปิดเอง และ<b>ปั๊มจะไม่รดน้ำตามเวลา</b> จนกว่าจะสั่งใหม่ ใช้เสร็จแล้วให้กลับเป็นอัตโนมัติ</p>
+<div class="warn"><b>หยุดฉุกเฉิน: กด Exit ค้าง 3 วินาที</b> พัดลมและปั๊มหยุดทั้งคู่ กดค้างอีกครั้งเพื่อยกเลิก<br><b>ไม่ใช่การตัดไฟ</b> ก่อนซ่อมหรือแตะสายไฟ ต้องสับเบรกเกอร์ลงทุกครั้ง</div>
+</div>
+</section>
+
+<section>
+<div class="sign">
+<h1>คำแปลบนจอ</h1>
+<table>
+<tr><th style="width:36%">บนจอ</th><th>ความหมาย</th></tr>
+<tr><td class="m">Fan / Pump</td><td>พัดลม / ปั๊มน้ำ</td></tr>
+<tr><td class="m">On / Off</td><td>เปิดอยู่ / ปิดอยู่</td></tr>
+<tr><td class="m">auto</td><td>ทำงานอัตโนมัติ</td></tr>
+<tr><td class="m">HOLD</td><td>ปิดค้างไว้ จนกว่าจะสั่งใหม่</td></tr>
+<tr><td class="m">4m left</td><td>กดเปิดเองไว้ เหลืออีก 4 นาที</td></tr>
+<tr><td class="m">water 4m</td><td>กำลังรดน้ำตามเวลา เหลืออีก 4 นาที</td></tr>
+<tr><td class="m">rest 45s</td><td>กำลังพัก รออีก 45 วินาทีจึงเปิดได้ (m = นาที, s = วินาที)</td></tr>
+<tr><td class="m">Next water 16:00</td><td>รดน้ำรอบถัดไป 16:00 น.</td></tr>
+<tr><td class="m">No time:schedule off</td><td>ตู้ยังไม่ได้เวลาจากอินเทอร์เน็ต จึงยังไม่รดน้ำตามเวลา</td></tr>
+<tr><td class="m">NO SENSOR</td><td>อ่านเซนเซอร์ไม่ได้ทุกตัว พัดลมอัตโนมัติจะปิด</td></tr>
+<tr><td class="m">Save changes?</td><td>บันทึกไหม (OK = บันทึก, Exit = ไม่บันทึก)</td></tr>
+<tr><td class="m">Saved / Not saved</td><td>บันทึกแล้ว / ยังไม่ได้บันทึก</td></tr>
+<tr><td class="m">EMERGENCY STOP</td><td>หยุดฉุกเฉินอยู่</td></tr>
+</table>
+<h2>หน้าตั้งค่า</h2>
+<table>
+<tr><td class="m" style="width:36%">Watering times</td><td>เวลารดน้ำ (Water for = รดนานเท่าไร)</td></tr>
+<tr><td class="m">Temp / Humidity</td><td>อุณหภูมิเปิด/ปิดพัดลม และความชื้นเปิด/ปิดปั๊ม</td></tr>
+<tr><td class="m">Pump max / Pump rest</td><td>ปั๊มทำงานได้นานสุด / แล้วต้องพักนานเท่าไร</td></tr>
+<tr><td class="m">Fan max / Fan break</td><td>พัดลมทำงานได้นานสุด / แล้วต้องพักนานเท่าไร</td></tr>
+<tr><td class="m">Fan wait</td><td>พัดลมปิดแล้วต้องรอเท่าไรจึงเปิดใหม่ได้</td></tr>
+<tr><td class="m">Manual on</td><td>กดเปิดเองแล้วเปิดนานเท่าไร</td></tr>
+<tr><td class="m">Read every / Record</td><td>อ่านเซนเซอร์ทุกกี่วินาที / บันทึกค่าทุกกี่วินาที</td></tr>
+<tr><td class="m">Lost after</td><td>อ่านเซนเซอร์ไม่ได้กี่รอบ จึงถือว่าเสีย</td></tr>
+<tr><td class="m">Add Device (WiFi)</td><td>ตั้งค่า Wi-Fi ของตู้</td></tr>
+</table>
+</div>
+</section>
+</body></html>
