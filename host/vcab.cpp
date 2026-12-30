@@ -36,13 +36,19 @@ struct Weather {
   float temp = 32.0f;
   float hum = 55.0f;
   bool fail = false;
+  int clockOffset = 0;  // นาฬิกาตู้เร็ว(+)/ช้า(-) กี่วินาที
+  bool noClock = false; // จำลองตู้ที่ยังไม่ได้เวลา
 } weather;
+
+// เวลาที่ตู้เห็น (0 = ยังไม่ได้ตั้งเวลา)
+int64_t cabinetEpoch() { return weather.noClock ? 0 : (int64_t)time(nullptr) + weather.clockOffset; }
 
 float jitter(float span) { return ((float)rand() / (float)RAND_MAX * 2.0f - 1.0f) * span; }
 
 std::string weatherJson() {
   JsonDocument d;
   d["temp"] = weather.temp; d["hum"] = weather.hum; d["sensor_fail"] = weather.fail;
+  d["clock_offset_s"] = weather.clockOffset; d["no_clock"] = weather.noClock;
   std::string out; serializeJson(d, out); return out;
 }
 
@@ -76,7 +82,7 @@ int main() {
     SensorSample s[3];
     sample(s);
     time_t t = time(nullptr);
-    cabinet.tick(nowMs(), (int64_t)t, tzOffsetMin(t), s, 3);
+    cabinet.tick(nowMs(), cabinetEpoch(), tzOffsetMin(t), s, 3);
   };
 
   uint64_t lastRead = 0;
@@ -90,7 +96,7 @@ int main() {
       tick();
     } else {
       time_t t = time(nullptr);
-      cabinet.run(now, (int64_t)t, tzOffsetMin(t));
+      cabinet.run(now, cabinetEpoch(), tzOffsetMin(t));
     }
     struct pollfd pfd = {STDIN_FILENO, POLLIN, 0};
     if (poll(&pfd, 1, 500) > 0) {
@@ -112,11 +118,13 @@ int main() {
             if (d["temp"].is<float>()) weather.temp = d["temp"];
             if (d["hum"].is<float>()) weather.hum = d["hum"];
             if (d["sensor_fail"].is<bool>()) weather.fail = d["sensor_fail"];
+            if (d["clock_offset_s"].is<int>()) weather.clockOffset = d["clock_offset_s"];
+            if (d["no_clock"].is<bool>()) weather.noClock = d["no_clock"];
             cabinet.setSimJson(weatherJson());
             tick();
           }
         } else {
-          cabinet.onMessage(topic, payload, nowMs(), (int64_t)t, tzOffsetMin(t));
+          cabinet.onMessage(topic, payload, nowMs(), cabinetEpoch(), tzOffsetMin(t));
         }
       }
     }

@@ -9,7 +9,7 @@ constexpr time_t kMinValidEpoch = 1700000000;  // ก่อนปี 2023 ถื
 }
 
 void begin() {
-  // เก็บเวลาเป็น UTC ล้วน (offset 0) ส่วน +7 ชั่วโมงบวกตอนใช้ ตัว SNTP ของ ESP32 ซิงก์ซ้ำทุก 1 ชั่วโมงเอง
+  // เก็บเวลาเป็น UTC ล้วน (offset 0) ส่วน +7 ชั่วโมงบวกตอนใช้ ตัว SNTP ของ ESP32 ซิงก์ซ้ำเองทุก 3 ชั่วโมง (ค่าใน SDK)
   configTime(0, 0, "pool.ntp.org", "time.google.com", "time.cloudflare.com");
 }
 

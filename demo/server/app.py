@@ -26,8 +26,13 @@ ROOT = Path(__file__).parent
 DB_URL = f"postgresql://greenhouse:{os.environ['DB_PASSWORD']}@127.0.0.1:{os.environ.get('DB_PORT', 5433)}/greenhouse"
 SECRET = os.environ["JWT_SECRET"]
 ACK_TIMEOUT_S = 10
+COMMAND_TTL_S = int(os.environ.get("COMMAND_TTL_S", 30))              # อายุคำสั่ง ตู้เทียบกับนาฬิกาของตู้เอง
+CLOCK_DRIFT_LIMIT_S = int(os.environ.get("CLOCK_DRIFT_LIMIT_S", 15))  # ต้องต่ำกว่าอายุคำสั่ง จะได้เตือนก่อนคำสั่งถูกปฏิเสธ
+CLOCK_UNSYNCED_S = int(os.environ.get("CLOCK_UNSYNCED_S", 120))       # ตู้ออนไลน์แต่ไม่มีเวลานานเท่านี้จึงเตือน
 
-state = {"data": None, "received": 0.0}
+state = {"data": None, "received": 0.0, "drift": None}
+# ตัวนับของเหตุการณ์ที่ต้องแจ้งครั้งเดียว กลับมาปกติแล้วจึงเริ่มใหม่
+watch = {"bad_clock": 0, "drift_alerted": False, "unsynced_since": None, "unsynced_alerted": False}
 waiting = {}  # command_id -> Event ของคำขอที่รอผลจากตู้อยู่
 bus = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="backend")
 
@@ -78,6 +83,39 @@ def current_config():
     return {k: v for k, v in merged.items() if k in Config.model_fields or k == "updated_at_ms"}
 
 
+def add_alert(kind, message, created_at=None):
+    """ทุกแจ้งเตือนสร้างผ่านที่นี่ที่เดียว (created_at ว่าง = ใช้เวลาที่เซิร์ฟเวอร์ได้รับ)"""
+    query("INSERT INTO alerts (greenhouse_id, type, message, created_at) "
+          "VALUES (1,%s,%s,COALESCE(%s::timestamptz, now()))", (kind, message, created_at or None))
+
+
+# ---------- เวลาของตู้ ----------
+def check_clock(data, now, resumed):
+    """เทียบเวลาใน state กับเวลาเซิร์ฟเวอร์ resumed = เพิ่งกลับมาออนไลน์"""
+    board = data.get("time")
+    if not board:
+        state["drift"] = None
+        if resumed or watch["unsynced_since"] is None:
+            watch["unsynced_since"] = now
+        if not watch["unsynced_alerted"] and now - watch["unsynced_since"] >= CLOCK_UNSYNCED_S:
+            add_alert("clock_unsynced", "ตู้ยังไม่ได้ตั้งเวลา จึงไม่รดน้ำตามเวลาและไม่รับคำสั่ง ตรวจอินเทอร์เน็ตของตู้")
+            watch["unsynced_alerted"] = True
+        return
+    watch.update(unsynced_since=None, unsynced_alerted=False)
+    drift = state["drift"] = round(datetime.fromisoformat(board).timestamp() - now)
+    if abs(drift) <= CLOCK_DRIFT_LIMIT_S:
+        watch.update(bad_clock=0, drift_alerted=False)
+        return
+    watch["bad_clock"] += 1
+    if watch["bad_clock"] >= 3 and not watch["drift_alerted"]:  # ติดกัน 3 ข้อความ กันค่าเพี้ยนครั้งเดียว
+        add_alert("clock_drift", f"นาฬิกาตู้{drift_text(drift)} ตรวจเวลาของตู้และเซิร์ฟเวอร์")
+        watch["drift_alerted"] = True
+
+
+def drift_text(drift):
+    return f"{'เร็ว' if drift > 0 else 'ช้า'}กว่าเซิร์ฟเวอร์ {abs(drift)} วินาที"
+
+
 # ---------- MQTT ----------
 def on_connect(client, *_):
     for topic in ("telemetry", "state", "ack", "alert", "event", "config_state"):
@@ -94,7 +132,11 @@ def on_message(client, userdata, message):
         topic = message.topic.removeprefix(BASE)
         if topic == "state":
             # ค่าที่ค้างใน broker (retain) เอาไว้แสดง แต่ไม่นับว่าตู้ยังออนไลน์
-            state.update(data=data, received=0.0 if message.retain else time.time())
+            now = time.time()
+            resumed = now - state["received"] >= 8
+            state.update(data=data, received=0.0 if message.retain else now)
+            if not message.retain:
+                check_clock(data, now, resumed)
         elif topic == "telemetry":
             query("INSERT INTO readings (sensor_id, temperature, humidity, read_at, seq_no) VALUES (%s,%s,%s,%s,%s) "
                   "ON CONFLICT DO NOTHING", (data["addr"], data["temp"], data["hum"], data["read_at"], data["seq"]))
@@ -110,12 +152,12 @@ def on_message(client, userdata, message):
             if data["actuator"] in ("fan", "pump"):
                 query("INSERT INTO device_events (greenhouse_id, actuator, is_on, reason, detail, happened_at) "
                       "VALUES (1,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
-                      (data["actuator"], bool(data["on"]), str(data["reason"])[:40], str(data.get("detail", ""))[:40], data["time"]))
+                      (data["actuator"], bool(data["on"]), str(data["reason"])[:40], str(data.get("detail", ""))[:40],
+                       data.get("time") or datetime.now(timezone.utc)))  # ตู้ยังไม่มีเวลา: ใช้เวลาที่ได้รับ
         elif topic == "config_state":
             accept_device_config(client, data)
         elif topic == "alert":
-            query("INSERT INTO alerts (greenhouse_id, type, message, created_at) VALUES (1,%s,%s,%s)",
-                  (data["type"], data["message"], data["time"]))
+            add_alert(data["type"], data["message"], data.get("time"))
     except Exception as error:  # ข้อความเสียหนึ่งรายการต้องไม่ทำให้เธรด MQTT หยุด
         print("MQTT message error:", error)
 
@@ -181,7 +223,9 @@ def login(body: Login):
 @app.get("/api/state")
 def get_state(user=Depends(current_user)):
     online = time.time() - state["received"] < 8
+    drift = state["drift"] if online else None
     return {"online": online, "state": state["data"],
+            "clock_drift_s": drift, "clock_ok": drift is None or abs(drift) <= CLOCK_DRIFT_LIMIT_S,
             "server_time": datetime.now().astimezone().isoformat(timespec="seconds"),
             "open_alerts": query("SELECT count(*) AS n FROM alerts WHERE ack_at IS NULL", one=True)["n"]}
 
@@ -220,7 +264,10 @@ class Command(BaseModel):
 def send_command(body: Command, user=Depends(keeper)):
     if not (bus.is_connected() and time.time() - state["received"] < 8):
         raise HTTPException(503, "ตู้ควบคุมออฟไลน์")
-    command_id, expires = uuid.uuid4(), time.time() + 30
+    drift = state["drift"]
+    if drift is not None and abs(drift) > CLOCK_DRIFT_LIMIT_S and (body.actuator, body.action) != ("estop", "on"):
+        raise HTTPException(409, f"นาฬิกาตู้{drift_text(drift)} จึงยังสั่งงานไม่ได้ (หยุดฉุกเฉินยังสั่งได้)")
+    command_id, expires = uuid.uuid4(), time.time() + COMMAND_TTL_S
     duration_s = body.duration_s or (current_config() or DEFAULTS.model_dump())["manual_minutes"] * 60
     query("INSERT INTO commands (id, user_id, actuator_id, action, duration_s, expires_at) VALUES (%s,%s,%s,%s,%s,to_timestamp(%s))",
           (command_id, user["id"], body.actuator, body.action, duration_s, expires))
@@ -377,6 +424,8 @@ class Weather(BaseModel):
     temp: float | None = Field(default=None, gt=-10, lt=80)
     hum: float | None = Field(default=None, ge=0, le=100)
     sensor_fail: bool | None = None
+    clock_offset_s: int | None = Field(default=None, ge=-86400, le=86400)  # นาฬิกาตู้เร็ว/ช้า
+    no_clock: bool | None = None                                          # ตู้ยังไม่ได้เวลา
 
 
 @app.post("/api/sim")

@@ -98,7 +98,7 @@ def run():
     def command(actuator, action):
         status, data = call("/commands", "POST", {"actuator": actuator, "action": action}, keeper)
         if status != 200:
-            return status, data
+            return status, str(data)
         if data["status"] == "pending":
             check(f"{actuator} {action}: ตอบกลับพร้อมผลคำสั่ง", False, data)
         elif data["status"] == "done" and actuator != "estop":
@@ -259,6 +259,41 @@ def run():
     check("รับทราบการแจ้งเตือนได้", next(a for a in get("/alerts") if a["id"] == alert["id"])["ack_by"] == "keeper")
     sim(sensor_fail=False, hum=55, temp=32)
     call("/config", "PUT", config, keeper)
+
+    print("--- เวลา")
+
+    def alerts_of(kind):
+        return [a for a in get("/alerts") if a["type"] == kind]
+
+    def publish(topic, payload):
+        client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="e2e-raw")
+        client.username_pw_set(os.environ["MQTT_USER"], os.environ["MQTT_PASSWORD"])
+        client.connect("127.0.0.1", int(os.environ["MQTT_PORT"]))
+        client.loop_start()
+        client.publish("gl/gh1/" + topic, json.dumps(payload), qos=1).wait_for_publish(5)
+        client.disconnect()
+        client.loop_stop()
+
+    check("เวลาตรงกัน", wait_for(lambda: get("/state")["clock_ok"] and abs(get("/state")["clock_drift_s"]) <= 2), get("/state"))
+    sim(clock_offset_s=40)
+    check("นาฬิกาตู้เร็ว 40 วินาที -> เว็บรู้", wait_for(lambda: get("/state")["clock_ok"] is False), get("/state"))
+    check("เวลาต่างเกินเกณฑ์ -> แจ้งเตือน", wait_for(lambda: len(alerts_of("clock_drift")) == 1, 20), alerts_of("clock_drift"))
+    time.sleep(8)
+    check("แจ้งเตือนเวลาต่างครั้งเดียว", len(alerts_of("clock_drift")) == 1, alerts_of("clock_drift"))
+    status, data = command("fan", "on")
+    check("เวลาต่าง -> คำสั่งทั่วไปได้ 409 พร้อมสาเหตุ", status == 409 and "นาฬิกาตู้เร็ว" in data, (status, data))
+    result = command("estop", "on")
+    check("เวลาต่าง -> หยุดฉุกเฉินยังทำงาน", result[0] == "done" and state()["estop"], result)
+    sim(clock_offset_s=0)
+    check("เวลากลับมาตรง", wait_for(lambda: get("/state")["clock_ok"]))
+    command("estop", "off")
+    sim(no_clock=True)
+    check("ตู้ไม่มีเวลานาน -> แจ้งเตือน", wait_for(lambda: len(alerts_of("clock_unsynced")) == 1, 30), alerts_of("clock_unsynced"))
+    sim(no_clock=False)
+    publish("alert", {"type": "e2e_no_time", "message": "ทดสอบ", "time": ""})
+    check("แจ้งเตือนที่ time ว่างถูกบันทึก", wait_for(lambda: len(alerts_of("e2e_no_time")) == 1))
+    publish("event", {"actuator": "fan", "on": True, "reason": "e2e_no_time", "detail": "", "time": ""})
+    check("เหตุการณ์ที่ time ว่างถูกบันทึก", wait_for(lambda: any(e["reason"] == "e2e_no_time" for e in get("/events"))))
 
     print("--- ความทนทาน")
 

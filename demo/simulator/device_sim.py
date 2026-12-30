@@ -19,14 +19,27 @@ TICK_S = 2          # demo ตรวจทุก 2 วินาที (ของ
 TELEMETRY_S = 5     # demo บันทึกทุก 5 วินาที (ของจริง 60 วินาที)
 
 controller = Controller()
-weather = {"temp": 32.0, "hum": 55.0, "sensor_fail": False}
+weather = {"temp": 32.0, "hum": 55.0, "sensor_fail": False, "clock_offset_s": 0, "no_clock": False}
 seen_commands = deque(maxlen=200)
 server = {"online": False}                            # เซิร์ฟเวอร์พร้อมรับข้อมูลไหม
 outbox = deque(maxlen=int(30 * 60 / TELEMETRY_S) * 3)  # เก็บได้ 30 นาทีตอนเน็ตหลุด
 
 
-def now_iso(ts=None):
-    return datetime.fromtimestamp(ts or time.time()).astimezone().isoformat(timespec="seconds")
+def cabinet_time():
+    """เวลาที่ตู้เห็น (None = ยังไม่ได้ตั้งเวลา)"""
+    return None if weather["no_clock"] else time.time() + weather["clock_offset_s"]
+
+
+def iso(ts):
+    return datetime.fromtimestamp(ts).astimezone().isoformat(timespec="seconds")
+
+
+def now_iso():
+    now = cabinet_time()
+    return "" if now is None else iso(now)
+
+
+waiting_clock = []         # ค่าที่อ่านตอนยังไม่มีเวลา (เวลาแบบ monotonic, ข้อมูล)
 
 
 def publish(client, topic, payload, retain=False):
@@ -40,9 +53,13 @@ def handle_command(client, cmd):
     if cmd.get("command_id") in seen_commands:
         return ack("failed", "รหัสคำสั่งซ้ำ")
     seen_commands.append(cmd.get("command_id"))
-    if time.time() > cmd.get("expires_at", 0):
-        return ack("failed", "คำสั่งหมดอายุ")
     actuator, action = cmd.get("actuator"), cmd.get("action")
+    clock = cabinet_time()
+    if clock is None and actuator != "estop":
+        return ack("failed", "ตู้ยังไม่ได้ตั้งเวลา")
+    # สั่งหยุดฉุกเฉินต้องทำเสมอ แม้นาฬิกาตู้กับเซิร์ฟเวอร์ไม่ตรงกัน
+    if (actuator, action) != ("estop", "on") and clock is not None and clock > cmd.get("expires_at", 0):
+        return ack("failed", "คำสั่งหมดอายุ")
     if actuator == "estop":
         controller.set_estop(action == "on")
     elif actuator in ("fan", "pump"):
@@ -102,7 +119,8 @@ def tick(client):
     temp = sorted(r["temp"] for r in last_readings)[1] if ok else None  # median ของ 3 ตัว
     hum = sorted(r["hum"] for r in last_readings)[1] if ok else None
     now = time.time()
-    for kind, message in controller.step(now, datetime.now().strftime("%Y-%m-%d %H:%M"), temp, hum, not ok):
+    clock = cabinet_time()
+    for kind, message in controller.step(now, "" if clock is None else datetime.fromtimestamp(clock).strftime("%Y-%m-%d %H:%M"), temp, hum, not ok):
         outbox.append(("alert", {"type": kind, "message": message, "time": now_iso()}))
     events, controller.events = controller.events, []
     for event in events:
@@ -130,9 +148,16 @@ def main():
         tick(client)
         if time.time() - last_sent >= controller.config.get("record_seconds", TELEMETRY_S):
             last_sent = time.time()
-            for r in last_readings:
+            waiting_clock.extend((time.monotonic(), r) for r in last_readings)
+            del waiting_clock[:-outbox.maxlen]
+        # ได้เวลาแล้วจึงใส่ read_at/seq โดยคำนวณย้อนจากตอนที่อ่าน
+        clock = cabinet_time()
+        if clock is not None:
+            for read_at, r in waiting_clock:
                 seq += 1
-                outbox.append(("telemetry", {"addr": r["addr"], "temp": r["temp"], "hum": r["hum"], "read_at": now_iso(), "seq": seq}))
+                outbox.append(("telemetry", {"addr": r["addr"], "temp": r["temp"], "hum": r["hum"],
+                                             "read_at": iso(clock - (time.monotonic() - read_at)), "seq": seq}))
+            waiting_clock.clear()
         # ส่งเมื่อเซิร์ฟเวอร์พร้อมเท่านั้น ไม่อย่างนั้น broker รับแล้วทิ้ง
         while outbox and server["online"] and client.is_connected():
             publish(client, *outbox.popleft())

@@ -36,7 +36,25 @@ std::string Cabinet::isoTime(int64_t epochSec, int tz) {
 
 void Cabinet::queue(const char* topic, const std::string& payload) {
   if (outbox_.size() >= outboxMax_) outbox_.pop_front();  // เต็ม: ทิ้งของเก่าสุด
-  outbox_.push_back({topic, payload});
+  outbox_.push_back({topic, payload, false, 0});
+}
+
+// ได้เวลาแล้ว: คำนวณเวลาย้อนหลังให้ค่าที่รออยู่
+void Cabinet::stampWaiting(uint64_t nowMs, int64_t epochSec, int tz) {
+  if (epochSec <= 0) return;
+  for (Queued& q : outbox_) {
+    if (!q.waitingClock) continue;
+    int64_t readAt = epochSec - (int64_t)((nowMs - q.atMs) / 1000);
+    JsonDocument d;
+    deserializeJson(d, q.payload);
+    // seq เริ่มจากเวลาจริงเสมอ เลขของการบูตครั้งก่อนจึงไม่ซ้ำ (ซ้ำแล้วเซิร์ฟเวอร์ทิ้ง)
+    if (seq_ == 0) seq_ = (uint32_t)readAt;
+    d["read_at"] = isoTime(readAt, tz);
+    d["seq"] = ++seq_;
+    q.payload.clear();
+    serializeJson(d, q.payload);
+    q.waitingClock = false;
+  }
 }
 
 void Cabinet::publishConfigState() {
@@ -80,9 +98,14 @@ void Cabinet::flush() {
     publishConfigState();
     configDirty_ = false;
   }
-  while (!outbox_.empty() && serverOnline_ && transport_->connected()) {
-    transport_->publish(outbox_.front().topic.c_str(), outbox_.front().payload, false);
-    outbox_.pop_front();
+  // รายการที่ยังรอเวลาถูกข้ามไป ไม่ให้ขวางแจ้งเตือนและเหตุการณ์ข้างหลัง
+  for (auto it = outbox_.begin(); it != outbox_.end() && serverOnline_ && transport_->connected();) {
+    if (it->waitingClock) {
+      ++it;
+      continue;
+    }
+    transport_->publish(it->topic.c_str(), it->payload, false);
+    it = outbox_.erase(it);
   }
 }
 
@@ -155,7 +178,9 @@ void Cabinet::handleCommand(const std::string& payload, uint64_t nowMs, int64_t 
 
   bool isEstop = strcmp(actuator, "estop") == 0;
   if (epochSec <= 0 && !isEstop) return ack(id, "failed", "ตู้ยังไม่ได้ตั้งเวลา");
-  if (epochSec > 0 && (double)epochSec > (doc["expires_at"] | 0.0)) return ack(id, "failed", "คำสั่งหมดอายุ");
+  // สั่งหยุดฉุกเฉินต้องทำเสมอ แม้นาฬิกาตู้กับเซิร์ฟเวอร์ไม่ตรงกัน
+  bool stopNow = isEstop && strcmp(action, "on") == 0;
+  if (!stopNow && epochSec > 0 && (double)epochSec > (doc["expires_at"] | 0.0)) return ack(id, "failed", "คำสั่งหมดอายุ");
 
   if (isEstop) {
     control_.setEstop(strcmp(action, "on") == 0);
@@ -185,6 +210,7 @@ void Cabinet::handleCommand(const std::string& payload, uint64_t nowMs, int64_t 
 
 void Cabinet::onMessage(const std::string& topic, const std::string& payload, uint64_t nowMs, int64_t epochSec,
                         int tz) {
+  stampWaiting(nowMs, epochSec, tz);
   if (topic == "command") handleCommand(payload, nowMs, epochSec, tz);
   else if (topic == "config") { handleConfig(payload); evaluate(nowMs, epochSec, tz); }
   else if (topic == "server") {
@@ -223,6 +249,7 @@ void Cabinet::evaluate(uint64_t nowMs, int64_t epochSec, int tz) {
 }
 
 void Cabinet::run(uint64_t nowMs, int64_t epochSec, int tz) {
+  stampWaiting(nowMs, epochSec, tz);
   evaluate(nowMs, epochSec, tz);
   if (polled_ && nowMs - lastStateMs_ >= kStateIntervalMs) publishState(nowMs, epochSec, tz);
   flush();
@@ -269,21 +296,23 @@ void Cabinet::tick(uint64_t nowMs, int64_t epochSec, int tz, const SensorSample*
     failedPolls_++;
   }
   polled_ = true;
+  stampWaiting(nowMs, epochSec, tz);
   evaluate(nowMs, epochSec, tz);
 
   // เผื่อ 500 ms กันรอบอ่านที่มาเร็วกว่ากำหนดนิดเดียวทำให้บันทึกเลื่อนไปอีกรอบ
   if (telemetryDue_ || nowMs - lastTelemetryMs_ + 500 >= control_.config().recordSeconds * 1000ULL) {
     telemetryDue_ = false;
     lastTelemetryMs_ = nowMs;
-    if (seq_ == 0) seq_ = (uint32_t)(epochSec > 0 ? epochSec : 1);
     for (int i = 0; i < sampleCount_; i++) {
       if (!samples_[i].ok) continue;
       JsonDocument d;
       d["addr"] = samples_[i].addr; d["temp"] = samples_[i].tempC; d["hum"] = samples_[i].humidityPct;
-      d["read_at"] = isoTime(epochSec, tz); d["seq"] = ++seq_;
       std::string out; serializeJson(d, out);
       queue("telemetry", out);
+      outbox_.back().waitingClock = true;  // ใส่เวลาใน stampWaiting
+      outbox_.back().atMs = nowMs;
     }
+    stampWaiting(nowMs, epochSec, tz);
   }
   publishState(nowMs, epochSec, tz);
   flush();

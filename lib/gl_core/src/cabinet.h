@@ -63,7 +63,8 @@ class Cabinet {
   bool serverOnline() const { return serverOnline_; }
 
  private:
-  struct Queued { std::string topic; std::string payload; };
+  // waitingClock = ค่าเซนเซอร์ที่อ่านตอนยังไม่มีเวลา รอใส่ read_at/seq เมื่อได้เวลา (atMs = เวลาที่อ่าน นับจากเปิดเครื่อง)
+  struct Queued { std::string topic; std::string payload; bool waitingClock; uint64_t atMs; };
 
   void evaluate(uint64_t nowMs, int64_t epochSec, int tz);
   void publishState(uint64_t nowMs, int64_t epochSec, int tz);
@@ -72,6 +73,7 @@ class Cabinet {
   void handleConfig(const std::string& payload);
   void ack(const std::string& id, const char* status, const char* reason);
   void flush();
+  void stampWaiting(uint64_t nowMs, int64_t epochSec, int tz);
   void publishConfigState();
   static std::string isoTime(int64_t epochSec, int tz);
 

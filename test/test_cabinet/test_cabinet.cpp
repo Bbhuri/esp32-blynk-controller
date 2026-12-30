@@ -182,6 +182,62 @@ void test_fan_cycle_settings_and_refusal_message() {
   TEST_ASSERT_EQUAL_FLOAT(5, d["fan_cut_rest_minutes"].as<float>());
 }
 
+// B1: นาฬิกาตู้เร็วกว่าเซิร์ฟเวอร์ หยุดฉุกเฉินต้องยังทำงาน
+void test_estop_on_ignores_expiry_but_off_does_not() {
+  Fake t; Cabinet c(&t);
+  c.onMessage("command", R"({"command_id":"e1","actuator":"estop","action":"on","expires_at":1800000000})", 0, kEpoch + 31, 420);
+  TEST_ASSERT_TRUE(c.control().estop());
+  c.onMessage("command", R"({"command_id":"e2","actuator":"estop","action":"off","expires_at":1800000000})", 0, kEpoch + 31, 420);
+  TEST_ASSERT_TRUE(c.control().estop());
+  TEST_ASSERT_NOT_NULL(strstr(t.last("ack")->payload.c_str(), "หมดอายุ"));
+}
+
+// B2/B3: ค่าที่อ่านก่อนได้เวลา รอไว้แล้วคำนวณเวลาย้อนหลัง ส่วนแจ้งเตือน/เหตุการณ์ส่งเลย
+void test_readings_before_clock_are_backdated() {
+  Fake t; Cabinet c(&t);
+  c.onMessage("server", R"({"online":true})", 0, 0, 420);
+  SensorSample s = good(38, 50);
+  c.tick(0, 0, 420, &s, 1);
+  TEST_ASSERT_EQUAL(0, t.count("telemetry"));  // ยังไม่มีเวลา ห้ามส่งปี 1970
+  TEST_ASSERT_EQUAL(1, t.count("event"));      // เหตุการณ์ไม่ต้องรอ แม้อยู่หลังค่าที่รอในคิว
+  TEST_ASSERT_NOT_NULL(strstr(t.last("event")->payload.c_str(), "\"time\":\"\""));
+  c.tick(60000, 0, 420, &s, 1);
+  c.run(90000, kEpoch, 420);  // ได้เวลาแล้ว
+  TEST_ASSERT_EQUAL(2, t.count("telemetry"));
+  std::vector<std::string> times;
+  std::vector<uint32_t> seqs;
+  for (auto& m : t.sent) if (m.topic == "telemetry") {
+    JsonDocument d;
+    deserializeJson(d, m.payload);
+    times.push_back(d["read_at"].as<const char*>());
+    seqs.push_back(d["seq"].as<uint32_t>());
+  }
+  TEST_ASSERT_EQUAL_STRING("2027-01-15T14:58:30+07:00", times[0].c_str());  // 90 วินาทีก่อนได้เวลา
+  TEST_ASSERT_EQUAL_STRING("2027-01-15T14:59:30+07:00", times[1].c_str());
+  TEST_ASSERT_TRUE(seqs[0] >= kEpoch - 90);  // เริ่มจาก epoch เสมอ ไม่ใช่ 1
+  TEST_ASSERT_TRUE(seqs[1] > seqs[0]);
+
+  Fake t2; Cabinet reboot(&t2);  // บูตครั้งถัดไป เลขต้องไม่ชนของเดิม
+  reboot.onMessage("server", R"({"online":true})", 0, 0, 420);
+  reboot.tick(0, 0, 420, &s, 1);
+  reboot.run(5000, kEpoch + 600, 420);
+  JsonDocument d;
+  deserializeJson(d, t2.last("telemetry")->payload);
+  TEST_ASSERT_TRUE(d["seq"].as<uint32_t>() > seqs[1]);
+}
+
+// B4: ข้อความภาษาไทยต้องไม่ขาด
+void test_thai_alert_messages_are_whole() {
+  Fake t; Cabinet c(&t);
+  c.onMessage("config", R"({"lost_rounds":1,"updated_at_ms":9})", 0, kEpoch, 420);
+  c.onMessage("server", R"({"online":true})", 0, kEpoch, 420);
+  SensorSample bad = kBad;
+  c.tick(0, kEpoch, 420, &bad, 1);
+  JsonDocument d;
+  deserializeJson(d, t.last("alert")->payload);
+  TEST_ASSERT_EQUAL_STRING("ไม่มีข้อมูลเซนเซอร์ ปิดพัดลม ปั๊มรดตามเวลาเท่านั้น", d["message"].as<const char*>());
+}
+
 void test_panel_manual_works_without_clock_or_server() {
   Fake t; Cabinet c(&t);
   SensorSample s = good(30, 50);  // เย็นและชื้นพอ: อัตโนมัติปิดทั้งคู่
@@ -230,6 +286,9 @@ int main(int, char**) {
   RUN_TEST(test_fan_on_is_refused_while_resting);
   RUN_TEST(test_manual_off_stays_off_until_released);
   RUN_TEST(test_fan_cycle_settings_and_refusal_message);
+  RUN_TEST(test_estop_on_ignores_expiry_but_off_does_not);
+  RUN_TEST(test_readings_before_clock_are_backdated);
+  RUN_TEST(test_thai_alert_messages_are_whole);
   RUN_TEST(test_panel_manual_works_without_clock_or_server);
   RUN_TEST(test_panel_manual_follows_safety_rules);
   return UNITY_END();

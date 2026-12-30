@@ -6,9 +6,15 @@
 namespace gl {
 
 namespace {
+// คัดลอกไม่เกินขนาดบัฟเฟอร์ โดยไม่ตัดกลางตัวอักษร UTF-8
 void copyText(char* dest, size_t size, const char* src) {
-  strncpy(dest, src, size - 1);
-  dest[size - 1] = '\0';
+  size_t n = strlen(src);
+  if (n > size - 1) {
+    n = size - 1;
+    while (n > 0 && (src[n] & 0xC0) == 0x80) n--;
+  }
+  memcpy(dest, src, n);
+  dest[n] = '\0';
 }
 }  // namespace
 
@@ -90,7 +96,7 @@ int Control::takeAlerts(Alert* out, int max) {
 
 void Control::step(uint64_t now, const ClockInfo& clock, const Reading& r) {
   const Config& cfg = config_;
-  char text[96];
+  char text[192];
   bool expired[2] = {false, false};
   for (int i = 0; i < 2; i++) {
     if (manual_[i].active && manual_[i].expiresAtMs != 0 && now >= manual_[i].expiresAtMs) {

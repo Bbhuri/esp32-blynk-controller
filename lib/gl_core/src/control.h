@@ -33,7 +33,7 @@ struct Event {           // พัดลม/ปั๊มเปลี่ยนส
 
 struct Alert {
   char type[24];
-  char message[96];
+  char message[192];  // ภาษาไทยตัวละ 3 ไบต์
 };
 
 constexpr int kMaxEvents = 8;

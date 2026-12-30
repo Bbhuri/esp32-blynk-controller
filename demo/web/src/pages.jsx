@@ -68,8 +68,6 @@ function Clocks({ live }) {
   const elapsed = Date.now() - fetched.current;
   const board = live.state?.time;
   const server = live.server_time;
-  const drift = board && server && live.online
-    ? Math.round((Date.parse(board) + elapsed - (Date.parse(server) + elapsed)) / 1000) : null;
   const rows = [
     ['เวลาของตู้ควบคุม', board ? wallClock(board, live.online ? elapsed : 0) : 'ยังไม่ได้ตั้งเวลา', !live.online && board ? 'ตู้ออฟไลน์ แสดงเวลาล่าสุดที่ได้รับ' : null],
     ['เวลาของเซิร์ฟเวอร์', server ? wallClock(server, elapsed) : '—', null],
@@ -79,8 +77,10 @@ function Clocks({ live }) {
       <Group gap="xs" mb={6}>
         <ThemeIcon variant="light" color="grape" size="lg"><IconClock size={20} /></ThemeIcon>
         <Text size="sm" c="dimmed">เวลา</Text>
-        {drift != null && Math.abs(drift) > 60 && (
-          <Badge color="orange" variant="light" tt="none">ตู้ต่างจากเซิร์ฟเวอร์ {Math.abs(drift)} วินาที</Badge>
+        {live.clock_ok === false && (
+          <Badge color="orange" variant="light" tt="none">
+            ตู้{live.clock_drift_s > 0 ? 'เร็ว' : 'ช้า'}กว่าเซิร์ฟเวอร์ {Math.abs(live.clock_drift_s)} วินาที จึงสั่งงานไม่ได้
+          </Badge>
         )}
       </Group>
       <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
