@@ -1,23 +1,59 @@
 """ทดสอบทั้งวงจร: เว็บ API -> MQTT -> ตู้จำลอง -> ฐานข้อมูล (รันผ่าน demo/test.sh)"""
 import json
 import os
+import socketserver
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 DEMO = Path(__file__).resolve().parent.parent
 URL = f"http://127.0.0.1:{os.environ['APP_PORT']}"
 failures = []
 processes = {}
+server_log = tempfile.NamedTemporaryFile(prefix="e2e-server-", suffix=".log", delete=False)
 
 
-def start_server():
+class LoopbackServer(ThreadingHTTPServer):
+    """ไม่ค้นชื่อเครื่องตอนเปิด (HTTPServer ปกติเรียก getfqdn ซึ่งทำให้ macOS ถามสิทธิ์เครือข่ายในวง)"""
+
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
+class FakeTelegram(BaseHTTPRequestHandler):
+    """รับ sendMessage แทน Telegram จริง down = ล่มชั่วคราว"""
+    down = False
+    messages = []
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        ok = not FakeTelegram.down
+        if ok:
+            FakeTelegram.messages.append(body["text"])
+        self.send_response(200 if ok else 500)
+        self.end_headers()
+        self.wfile.write(b"{}")
+
+    def log_message(self, *args):
+        pass
+
+
+def sent(text):
+    return [m for m in FakeTelegram.messages if text in m]
+
+
+def start_server(**env):
     processes["server"] = subprocess.Popen(
         [str(DEMO / ".venv/bin/uvicorn"), "app:app", "--app-dir", str(DEMO / "server"),
-         "--host", "127.0.0.1", "--port", os.environ["APP_PORT"], "--log-level", "warning"])
+         "--host", "127.0.0.1", "--port", os.environ["APP_PORT"], "--log-level", "warning"],
+        env={**os.environ, "PYTHONUNBUFFERED": "1", **env}, stdout=server_log, stderr=subprocess.STDOUT)
     for _ in range(60):
         try:
             urllib.request.urlopen(URL + "/", timeout=2)
@@ -77,6 +113,8 @@ def login(name, password):
 
 
 def run():
+    fake = LoopbackServer(("127.0.0.1", int(os.environ["TELEGRAM_API_BASE"].rsplit(":", 1)[1])), FakeTelegram)
+    threading.Thread(target=fake.serve_forever, daemon=True).start()
     start_server()
     start_sim()
     keeper = login("keeper", os.environ["KEEPER_PASSWORD"])[1]["token"]
@@ -300,7 +338,46 @@ def run():
     check("เสียหนึ่งตัว -> แจ้งเตือนบอกหมายเลข", wait_for(lambda: any("ตัวที่ 2" in a["message"] for a in alerts_of("sensor_fault")), 20), get("/alerts")[:2])
     time.sleep(6)
     check("แจ้งเซนเซอร์เสียครั้งเดียว และยังอ่านค่าได้", len(alerts_of("sensor_fault")) == 1 and state()["temp"] is not None and len(state()["sensors"]) == 2, state())
+    check("เซนเซอร์เสียหนึ่งตัว -> Telegram หนึ่งข้อความ บอกหมายเลข", wait_for(lambda: len(sent("ตัวที่ 2")) == 1) and "โรงเรือน 1" in sent("ตัวที่ 2")[0], FakeTelegram.messages[-3:])
     sim(sensor_fail_addr=0, temp=32)
+
+    print("--- Telegram")
+    check("เรื่องไม่ด่วนไม่ถูกส่ง", not sent("ทดสอบ"), sent("ทดสอบ"))
+    FakeTelegram.down = True
+    publish("alert", {"type": "watering_skipped", "message": "ทดสอบตอน Telegram ล่ม", "time": ""})
+    check("Telegram ล่ม -> เว็บยังบันทึกแจ้งเตือน", wait_for(lambda: any(a["message"] == "ทดสอบตอน Telegram ล่ม" for a in get("/alerts")), 5))
+    time.sleep(6)
+    started = time.time()
+    check("Telegram ล่ม -> เว็บและข้อมูลจากตู้ไม่สะดุด", get("/state")["online"] and time.time() - started < 2, time.time() - started)
+    FakeTelegram.down = False
+    check("Telegram กลับมา -> ส่งได้ครั้งเดียว", wait_for(lambda: len(sent("ทดสอบตอน Telegram ล่ม")) == 1, 30), FakeTelegram.messages[-3:])
+
+    stop("server")
+    start_server(TELEGRAM_BOT_TOKEN="")
+    publish_after = "ทดสอบตอนไม่ตั้ง token"
+    wait_for(lambda: get("/state")["online"], 20)
+    time.sleep(2)
+    publish("alert", {"type": "watering_skipped", "message": publish_after, "time": ""})
+    check("ไม่ตั้ง token -> ระบบทำงานปกติ", wait_for(lambda: any(a["message"] == publish_after for a in get("/alerts"))) and get("/state")["online"])
+    stop("server")
+    start_server()
+    time.sleep(5)
+    check("แจ้งเตือนที่บันทึกตอนปิดการส่งไม่ถูกส่งย้อนหลัง", not sent(publish_after), sent(publish_after))
+    # อัปเกรดจากฐานข้อมูลเก่า (เฉพาะฐานข้อมูลทดสอบ): ตาราง alerts ยังไม่มีคอลัมน์การส่ง และค่าตั้งยังมีคีย์ที่เลิกใช้
+    stop("server")
+    old_alert = "แจ้งเตือนเก่าก่อนอัปเกรด"
+    compose("exec", "-T", "db", "psql", "-v", "ON_ERROR_STOP=1", "-U", "greenhouse", "-d", "greenhouse", "-c",
+            "ALTER TABLE alerts DROP COLUMN notify_status, DROP COLUMN notify_tries, DROP COLUMN notify_queued_at;"
+            f"INSERT INTO alerts (greenhouse_id, type, message) VALUES (1,'watering_skipped','{old_alert}');"
+            "INSERT INTO control_rules (config) SELECT config || '{\"fan_alert_minutes\":180}' "
+            "FROM control_rules ORDER BY id DESC LIMIT 1;")
+    start_server()
+    time.sleep(5)
+    check("แจ้งเตือนเก่าไม่ถูกส่งหลังอัปเกรด",
+          any(a["message"] == old_alert for a in get("/alerts")) and not sent(old_alert), sent(old_alert))
+    check("ค่าเก่า fan_alert_minutes ในฐานข้อมูลไม่หลุดออกทาง API",
+          "fan_alert_minutes" not in get("/config") and "fan_max_run_minutes" in get("/config"), get("/config"))
+    wait_for(lambda: get("/state")["online"], 20)
 
     print("--- ความทนทาน")
 
@@ -327,11 +404,15 @@ def run():
     check("ตู้หลุด -> แจ้งเตือน", wait_for(lambda: len(alerts_of("cabinet_offline")) == offline_before + 1, 45), alerts_of("cabinet_offline"))
     time.sleep(8)
     check("แจ้งตู้หลุดครั้งเดียว", len(alerts_of("cabinet_offline")) == offline_before + 1, alerts_of("cabinet_offline"))
+    check("ตู้หลุด -> Telegram หนึ่งข้อความ", wait_for(lambda: len(sent("ตู้ควบคุมออฟไลน์")) == len(alerts_of("cabinet_offline")), 15), sent("ออฟไลน์"))
     check("ออฟไลน์แล้วสั่งงานไม่ได้", call("/commands", "POST", {"actuator": "fan", "action": "on"}, keeper)[0] == 503)
     stop("server")
     start_server()
     time.sleep(2)
     check("เซิร์ฟเวอร์รีสตาร์ตแล้วไม่โชว์ตู้ที่ดับว่าออนไลน์", not get("/state")["online"])
+    log = Path(server_log.name).read_text(encoding="utf-8", errors="replace")
+    check("ไม่มี token ใน log ของเซิร์ฟเวอร์ (และมีบันทึกการส่งไม่สำเร็จ)",
+          "fake-token" not in log and "ส่ง Telegram ไม่สำเร็จ" in log, log[-500:])
 
 
 try:

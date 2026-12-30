@@ -32,6 +32,10 @@ CREATE TABLE IF NOT EXISTS alerts (
   id serial PRIMARY KEY, greenhouse_id int REFERENCES greenhouses, type text, message text,
   created_at timestamptz DEFAULT now(), ack_by int REFERENCES users, ack_at timestamptz
 );
+-- การส่ง Telegram: NULL = ไม่ต้องส่ง (รวมแถวเก่าก่อนมีคอลัมน์นี้), pending, sent, failed
+ALTER TABLE alerts ADD COLUMN IF NOT EXISTS notify_status text;
+ALTER TABLE alerts ADD COLUMN IF NOT EXISTS notify_tries int NOT NULL DEFAULT 0;
+ALTER TABLE alerts ADD COLUMN IF NOT EXISTS notify_queued_at timestamptz;
 CREATE TABLE IF NOT EXISTS device_events (   -- พัดลม/ปั๊มเปิดปิดเมื่อไรและเพราะอะไร (รวมที่ตู้ทำเองอัตโนมัติ)
   id serial PRIMARY KEY, greenhouse_id int REFERENCES greenhouses, actuator text NOT NULL, is_on boolean NOT NULL,
   reason text NOT NULL, detail text, happened_at timestamptz NOT NULL,

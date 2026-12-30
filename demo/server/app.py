@@ -21,6 +21,8 @@ from fastapi.staticfiles import StaticFiles
 from psycopg.rows import dict_row
 from pydantic import BaseModel, ConfigDict, Field
 
+import notify
+
 BASE = "gl/gh1/"
 ROOT = Path(__file__).parent
 DB_URL = f"postgresql://greenhouse:{os.environ['DB_PASSWORD']}@127.0.0.1:{os.environ.get('DB_PORT', 5433)}/greenhouse"
@@ -87,8 +89,10 @@ def current_config():
 
 def add_alert(kind, message, created_at=None):
     """ทุกแจ้งเตือนสร้างผ่านที่นี่ที่เดียว (created_at ว่าง = ใช้เวลาที่เซิร์ฟเวอร์ได้รับ)"""
-    query("INSERT INTO alerts (greenhouse_id, type, message, created_at) "
-          "VALUES (1,%s,%s,COALESCE(%s::timestamptz, now()))", (kind, message, created_at or None))
+    send = kind in notify.URGENT and notify.enabled()  # ไม่ได้ตั้ง token = ไม่เข้าคิว จึงไม่มีการส่งย้อนหลังภายหลัง
+    query("INSERT INTO alerts (greenhouse_id, type, message, created_at, notify_status, notify_queued_at) "
+          "VALUES (1,%s,%s,COALESCE(%s::timestamptz, now()),%s, CASE WHEN %s THEN now() END)",
+          (kind, message, created_at or None, "pending" if send else None, send))
 
 
 # ---------- เวลาของตู้ และตู้หลุด ----------
@@ -193,6 +197,8 @@ async def lifespan(_):
     bus.loop_start()
     stop = threading.Event()
     threading.Thread(target=watch_cabinet, args=(stop,), daemon=True).start()
+    if notify.enabled():
+        threading.Thread(target=notify.run, args=(stop, query), daemon=True).start()
     yield
     stop.set()
     if bus.is_connected():
