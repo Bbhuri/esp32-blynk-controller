@@ -2,8 +2,6 @@
 
 VM ต้องมี git, Docker Engine และ compose plugin ชุดนี้ไม่มีตู้จำลอง ใช้กับตู้จริงเท่านั้น
 
-> ยังไม่ครบสำหรับใช้งานจริง: ยังไม่มีการสำรองข้อมูล (งาน D) ดู `PROPOSAL_SERVER_DEPLOY.md`
-
 ```
 ผู้ใช้ --HTTPS 443--> caddy --> app --> db
 ตู้ ESP32 --MQTT 1883--> mqtt <--> app
@@ -107,5 +105,66 @@ docker compose -f deploy/docker-compose.yml logs --tail 100 app
 ```bash
 docker compose -f deploy/docker-compose.yml stop
 ```
+
+### ย้อนกลับไปเวอร์ชันก่อน
+สำรองข้อมูลก่อน แล้วดูรายการเวอร์ชัน:
+
+```bash
+git log --oneline -10
+```
+
+เปลี่ยน `รหัสเวอร์ชัน` เป็นตัวที่ต้องการ:
+
+```bash
+git checkout รหัสเวอร์ชัน && docker compose -f deploy/docker-compose.yml up -d --build --wait
+```
+
+กลับมาเวอร์ชันล่าสุด: `git switch main` แล้วรันคำสั่งอัปเดตด้านบน การย้อนเวอร์ชันเปลี่ยนแค่โปรแกรม ไม่ย้อนข้อมูล
+
+## สำรองข้อมูล
+สำรองทั้งฐานข้อมูล: ค่าเซนเซอร์ ประวัติ ค่าตั้ง และบัญชีผู้ใช้ ทำตอนระบบเปิดอยู่ได้
+
+```bash
+mkdir -p ~/greenhouse-backups && ./deploy/backup.sh ~/greenhouse-backups
+```
+
+ได้ไฟล์ `greenhouse-วันที่-เวลา.dump` เฉพาะเมื่อสำเร็จ ถ้าล้มเหลวจะบอกและไม่เหลือไฟล์ที่ดูเหมือนสมบูรณ์
+
+**ตั้งให้ทำทุกวันตอนตีสอง:** รัน `crontab -e` แล้วเพิ่มบรรทัดนี้ (แก้ที่อยู่ให้ตรงกับเครื่อง ผู้ใช้ต้องรัน `docker` ได้โดยไม่ใช้ sudo)
+
+```
+0 2 * * * /home/ผู้ใช้/esp32-blynk-controller/deploy/backup.sh /home/ผู้ใช้/greenhouse-backups >> /home/ผู้ใช้/greenhouse-backups/backup.log 2>&1
+```
+
+- **คัดลอกไฟล์ออกไปเก็บนอก VM ด้วย** ถ้า VM เสีย ไฟล์ที่อยู่ในเครื่องเดียวกันหายไปด้วย
+- ไม่มีการแจ้งเตือนเมื่อสำรองไม่สำเร็จ ให้ดู `backup.log` หรือวันที่ของไฟล์ล่าสุดเป็นระยะ
+- ไม่ลบไฟล์เก่าเอง ต้องลบเองเมื่อดิสก์ใกล้เต็ม
+- ในไฟล์มีรหัสผ่านผู้ใช้แบบเข้ารหัสทางเดียว อย่าวางในที่สาธารณะ
+- ไม่รวม `deploy/.env` และใบรับรอง
+
+## กู้คืนข้อมูล
+**1. กู้ลงฐานข้อมูลใหม่** ฐานที่ใช้งานอยู่ไม่เปลี่ยน แล้วดูว่าจำนวนแถวสมเหตุสมผล
+
+```bash
+./deploy/restore.sh ~/greenhouse-backups/ชื่อไฟล์.dump
+```
+
+**2. สลับไปใช้ข้อมูลที่กู้** ฐานเดิมเก็บไว้ในชื่อ `greenhouse_old` ข้อมูลที่เข้ามาหลังเวลาสำรองจะไม่อยู่ในฐานที่กู้
+
+```bash
+docker compose -f deploy/docker-compose.yml stop app
+```
+
+```bash
+docker compose -f deploy/docker-compose.yml exec db psql -U greenhouse -d postgres -v ON_ERROR_STOP=1 -c 'ALTER DATABASE greenhouse RENAME TO greenhouse_old' -c 'ALTER DATABASE greenhouse_restore RENAME TO greenhouse'
+```
+
+```bash
+docker compose -f deploy/docker-compose.yml up -d --wait
+```
+
+รหัสผ่านเว็บจะกลับเป็นของตอนที่สำรอง ถ้าจะกู้ซ้ำอีกครั้ง ฐานชื่อ `greenhouse_old` หรือ `greenhouse_restore` ที่ค้างอยู่ต้องเปลี่ยนชื่อก่อน
+
+**VM ใหม่:** ติดตั้งตามปกติก่อน แล้วทำข้อ 1 และ 2 `deploy/.env` สร้างใหม่ได้ แต่ต้องใส่รหัส `cabinet` ใหม่ที่ตู้ และใส่ค่า Telegram อีกครั้ง
 
 **ห้ามใช้ `down -v` หรือ `docker volume prune`** เพราะลบฐานข้อมูลทิ้งทั้งหมด
