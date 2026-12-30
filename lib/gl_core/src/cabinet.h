@@ -75,6 +75,7 @@ class Cabinet {
   void flush();
   void stampWaiting(uint64_t nowMs, int64_t epochSec, int tz);
   void publishConfigState();
+  void checkSensors(int64_t epochSec, int tz, bool anyGood);
   static std::string isoTime(int64_t epochSec, int tz);
 
   Transport* transport_;
@@ -90,6 +91,8 @@ class Cabinet {
   bool telemetryDue_ = true;
   uint32_t seq_ = 0;
   int failedPolls_ = 0;
+  uint16_t sensorFails_[11] = {};  // อ่านไม่ได้ติดกันกี่รอบ แยกตาม address (ช่อง 0 ไม่ใช้)
+  bool sensorReported_[11] = {};   // แจ้ง sensor_fault ของตัวนี้ไปแล้ว
   bool haveGood_ = false;
   Reading last_;
   SensorSample samples_[10];

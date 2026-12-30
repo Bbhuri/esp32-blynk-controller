@@ -72,12 +72,16 @@
 | 17 | แท็บ "การใช้งาน" | เห็นการแก้ค่าและการเข้าสู่ระบบ |
 | 18 | ดาวน์โหลด CSV ที่หน้าภาพรวม | ได้ไฟล์ค่าเซนเซอร์ |
 | 19 | ล็อกอิน `admin` | จัดการผู้ใช้ได้ สั่งงานและแก้ค่าไม่ได้ |
-| 20 | ส่งข้อความจำลองด้านล่าง (เวลา) | มีแจ้งเตือนหนึ่งรายการ |
+| 20 | ส่งข้อความจำลองด้านล่าง (เวลา, เซนเซอร์เสียหนึ่งตัว) | มีแจ้งเตือนอย่างละหนึ่ง |
 
-ข้อ 20: เว็บยังไม่มีปุ่มจำลองเวลาเพี้ยน ให้ส่งผ่าน MQTT (เปลี่ยน `40` เป็น `0` เพื่อคืนเวลา)
+ข้อ 20: เว็บยังไม่มีปุ่มจำลองเวลาเพี้ยนหรือเซนเซอร์เสียตัวเดียว ให้ส่งผ่าน MQTT (เปลี่ยน `40` เป็น `0` เพื่อคืนเวลา และ `2` เป็น `0` เพื่อซ่อมเซนเซอร์)
 
 ```bash
 docker compose -f demo/docker-compose.yml exec mqtt sh -c 'mosquitto_pub -u "$MQTT_USER" -P "$MQTT_PASSWORD" -t gl/gh1/sim -q 1 -m "{\"clock_offset_s\":40}"'
+```
+
+```bash
+docker compose -f demo/docker-compose.yml exec mqtt sh -c 'mosquitto_pub -u "$MQTT_USER" -P "$MQTT_PASSWORD" -t gl/gh1/sim -q 1 -m "{\"sensor_fail_addr\":2}"'
 ```
 
 ระหว่างเวลาเพี้ยน สั่งพัดลมต้องถูกปฏิเสธพร้อมบอกสาเหตุ แต่หยุดฉุกเฉินต้องยังได้
@@ -140,7 +144,7 @@ docker compose -f demo/docker-compose.yml start mqtt
 
 ต้องเห็น `event ... temp_high`, `ack ... done` และ `event ... pump ... manual`
 
-หัวข้อที่ป้อนได้: `server`, `sim` (`temp`, `hum`, `sensor_fail`, `clock_offset_s`, `no_clock`), `command`, `config`
+หัวข้อที่ป้อนได้: `server`, `sim` (`temp`, `hum`, `sensor_fail`, `sensor_fail_addr`, `clock_offset_s`, `no_clock`), `command`, `config`
 
 ## 6. ดูฐานข้อมูล
 

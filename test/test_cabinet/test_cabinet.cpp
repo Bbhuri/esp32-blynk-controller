@@ -238,6 +238,35 @@ void test_thai_alert_messages_are_whole() {
   TEST_ASSERT_EQUAL_STRING("ไม่มีข้อมูลเซนเซอร์ ปิดพัดลม ปั๊มรดตามเวลาเท่านั้น", d["message"].as<const char*>());
 }
 
+void test_one_bad_sensor_is_reported_once() {
+  Fake t; Cabinet c(&t);
+  c.onMessage("server", R"({"online":true})", 0, kEpoch, 420);
+  SensorSample s[3] = {{1, true, 30, 50}, {2, false, 0, 0}, {3, true, 30, 50}};  // ตัวที่ 2 ไม่เคยตอบตั้งแต่บูต
+  c.tick(0, kEpoch, 420, s, 3);
+  c.tick(10000, kEpoch + 10, 420, s, 3);
+  TEST_ASSERT_EQUAL(0, t.count("alert"));  // ยังไม่ครบ lost_rounds = 3
+  for (int i = 2; i < 6; i++) c.tick(i * 10000, kEpoch + i * 10, 420, s, 3);
+  TEST_ASSERT_EQUAL(1, t.count("alert"));
+  JsonDocument d;
+  deserializeJson(d, t.last("alert")->payload);
+  TEST_ASSERT_EQUAL_STRING("sensor_fault", d["type"].as<const char*>());
+  TEST_ASSERT_NOT_NULL(strstr(d["message"].as<const char*>(), "ตัวที่ 2"));
+  s[1] = {2, true, 30, 50};
+  c.tick(60000, kEpoch + 60, 420, s, 3);
+  s[1].ok = false;
+  for (int i = 7; i < 10; i++) c.tick(i * 10000, kEpoch + i * 10, 420, s, 3);
+  TEST_ASSERT_EQUAL(2, t.count("alert"));  // กลับมาแล้วเสียใหม่ แจ้งอีกครั้ง
+}
+
+void test_all_sensors_bad_is_only_sensor_lost() {
+  Fake t; Cabinet c(&t);
+  c.onMessage("server", R"({"online":true})", 0, kEpoch, 420);
+  SensorSample s[3] = {{1, false, 0, 0}, {2, false, 0, 0}, {3, false, 0, 0}};
+  for (int i = 0; i < 6; i++) c.tick(i * 10000, kEpoch + i * 10, 420, s, 3);
+  TEST_ASSERT_EQUAL(1, t.count("alert"));
+  TEST_ASSERT_NOT_NULL(strstr(t.last("alert")->payload.c_str(), "sensor_lost"));
+}
+
 void test_panel_manual_works_without_clock_or_server() {
   Fake t; Cabinet c(&t);
   SensorSample s = good(30, 50);  // เย็นและชื้นพอ: อัตโนมัติปิดทั้งคู่
@@ -289,6 +318,8 @@ int main(int, char**) {
   RUN_TEST(test_estop_on_ignores_expiry_but_off_does_not);
   RUN_TEST(test_readings_before_clock_are_backdated);
   RUN_TEST(test_thai_alert_messages_are_whole);
+  RUN_TEST(test_one_bad_sensor_is_reported_once);
+  RUN_TEST(test_all_sensors_bad_is_only_sensor_lost);
   RUN_TEST(test_panel_manual_works_without_clock_or_server);
   RUN_TEST(test_panel_manual_follows_safety_rules);
   return UNITY_END();

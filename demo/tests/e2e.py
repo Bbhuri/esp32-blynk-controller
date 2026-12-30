@@ -295,6 +295,13 @@ def run():
     publish("event", {"actuator": "fan", "on": True, "reason": "e2e_no_time", "detail": "", "time": ""})
     check("เหตุการณ์ที่ time ว่างถูกบันทึก", wait_for(lambda: any(e["reason"] == "e2e_no_time" for e in get("/events"))))
 
+    print("--- เซนเซอร์เสียบางตัว")
+    sim(sensor_fail_addr=2, temp=31)
+    check("เสียหนึ่งตัว -> แจ้งเตือนบอกหมายเลข", wait_for(lambda: any("ตัวที่ 2" in a["message"] for a in alerts_of("sensor_fault")), 20), get("/alerts")[:2])
+    time.sleep(6)
+    check("แจ้งเซนเซอร์เสียครั้งเดียว และยังอ่านค่าได้", len(alerts_of("sensor_fault")) == 1 and state()["temp"] is not None and len(state()["sensors"]) == 2, state())
+    sim(sensor_fail_addr=0, temp=32)
+
     print("--- ความทนทาน")
 
     def largest_gap():
@@ -314,8 +321,12 @@ def run():
         gap = largest_gap()
         check(f"{label} 20 วินาที -> ส่งข้อมูลย้อนหลังครบ", gap <= 9, f"gap {gap:.0f} s")
 
+    offline_before = len(alerts_of("cabinet_offline"))
     stop("sim")
     check("ตู้ดับ -> แสดงออฟไลน์", wait_for(lambda: not get("/state")["online"], 20))
+    check("ตู้หลุด -> แจ้งเตือน", wait_for(lambda: len(alerts_of("cabinet_offline")) == offline_before + 1, 45), alerts_of("cabinet_offline"))
+    time.sleep(8)
+    check("แจ้งตู้หลุดครั้งเดียว", len(alerts_of("cabinet_offline")) == offline_before + 1, alerts_of("cabinet_offline"))
     check("ออฟไลน์แล้วสั่งงานไม่ได้", call("/commands", "POST", {"actuator": "fan", "action": "on"}, keeper)[0] == 503)
     stop("server")
     start_server()

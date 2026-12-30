@@ -280,7 +280,7 @@ export function Dashboard({ live, role, onState }) {
     );
   }
   const modeOf = (device) => (s.estop ? 'หยุดฉุกเฉิน' : s.manual?.includes(device) ? 'สั่งด้วยผู้ใช้' : 'ทำงานอัตโนมัติ');
-  const sensor = (value) => (value == null ? 'เซนเซอร์ไม่ตอบสนอง' : 'ค่ากลางจาก 3 เซนเซอร์');
+  const sensor = (value) => (value == null ? 'เซนเซอร์ไม่ตอบสนอง' : `ค่ากลางจาก ${s.sensors?.length ?? 3} เซนเซอร์`);
 
   return (
     <>

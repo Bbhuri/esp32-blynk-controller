@@ -29,10 +29,12 @@ ACK_TIMEOUT_S = 10
 COMMAND_TTL_S = int(os.environ.get("COMMAND_TTL_S", 30))              # อายุคำสั่ง ตู้เทียบกับนาฬิกาของตู้เอง
 CLOCK_DRIFT_LIMIT_S = int(os.environ.get("CLOCK_DRIFT_LIMIT_S", 15))  # ต้องต่ำกว่าอายุคำสั่ง จะได้เตือนก่อนคำสั่งถูกปฏิเสธ
 CLOCK_UNSYNCED_S = int(os.environ.get("CLOCK_UNSYNCED_S", 120))       # ตู้ออนไลน์แต่ไม่มีเวลานานเท่านี้จึงเตือน
+OFFLINE_ALERT_S = int(os.environ.get("OFFLINE_ALERT_S", 60))          # ไม่ได้ state นานเท่านี้ถือว่าตู้หลุด (แจ้งเตือน)
 
 state = {"data": None, "received": 0.0, "drift": None}
 # ตัวนับของเหตุการณ์ที่ต้องแจ้งครั้งเดียว กลับมาปกติแล้วจึงเริ่มใหม่
-watch = {"bad_clock": 0, "drift_alerted": False, "unsynced_since": None, "unsynced_alerted": False}
+watch = {"bad_clock": 0, "drift_alerted": False, "unsynced_since": None, "unsynced_alerted": False,
+         "offline_alerted": False}
 waiting = {}  # command_id -> Event ของคำขอที่รอผลจากตู้อยู่
 bus = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="backend")
 
@@ -89,7 +91,7 @@ def add_alert(kind, message, created_at=None):
           "VALUES (1,%s,%s,COALESCE(%s::timestamptz, now()))", (kind, message, created_at or None))
 
 
-# ---------- เวลาของตู้ ----------
+# ---------- เวลาของตู้ และตู้หลุด ----------
 def check_clock(data, now, resumed):
     """เทียบเวลาใน state กับเวลาเซิร์ฟเวอร์ resumed = เพิ่งกลับมาออนไลน์"""
     board = data.get("time")
@@ -116,6 +118,23 @@ def drift_text(drift):
     return f"{'เร็ว' if drift > 0 else 'ช้า'}กว่าเซิร์ฟเวอร์ {abs(drift)} วินาที"
 
 
+def check_offline(now, started):
+    """หลังเซิร์ฟเวอร์เริ่ม รอให้ครบเวลาก่อนตัดสิน แจ้งครั้งเดียวต่อการหลุด"""
+    if now - started < OFFLINE_ALERT_S or watch["offline_alerted"] or now - state["received"] <= OFFLINE_ALERT_S:
+        return
+    add_alert("cabinet_offline", f"ไม่ได้รับข้อมูลจากตู้เกิน {OFFLINE_ALERT_S} วินาที ตรวจไฟและอินเทอร์เน็ตของตู้")
+    watch["offline_alerted"] = True
+
+
+def watch_cabinet(stop):
+    started = time.time()
+    while not stop.wait(5):
+        try:
+            check_offline(time.time(), started)
+        except Exception as error:  # ฐานข้อมูลสะดุดชั่วคราวต้องไม่ทำให้เธรดตาย
+            print("ตรวจตู้หลุดไม่สำเร็จ:", type(error).__name__)
+
+
 # ---------- MQTT ----------
 def on_connect(client, *_):
     for topic in ("telemetry", "state", "ack", "alert", "event", "config_state"):
@@ -136,6 +155,7 @@ def on_message(client, userdata, message):
             resumed = now - state["received"] >= 8
             state.update(data=data, received=0.0 if message.retain else now)
             if not message.retain:
+                watch["offline_alerted"] = False
                 check_clock(data, now, resumed)
         elif topic == "telemetry":
             query("INSERT INTO readings (sensor_id, temperature, humidity, read_at, seq_no) VALUES (%s,%s,%s,%s,%s) "
@@ -171,7 +191,10 @@ async def lifespan(_):
     bus.reconnect_delay_set(1, 5)
     bus.connect_async("127.0.0.1", int(os.environ.get("MQTT_PORT", 1883)))
     bus.loop_start()
+    stop = threading.Event()
+    threading.Thread(target=watch_cabinet, args=(stop,), daemon=True).start()
     yield
+    stop.set()
     if bus.is_connected():
         bus.publish(BASE + "server", json.dumps({"online": False}), qos=1, retain=True).wait_for_publish(2)
     bus.disconnect()
@@ -424,6 +447,7 @@ class Weather(BaseModel):
     temp: float | None = Field(default=None, gt=-10, lt=80)
     hum: float | None = Field(default=None, ge=0, le=100)
     sensor_fail: bool | None = None
+    sensor_fail_addr: int | None = Field(default=None, ge=0, le=3)       # 0 = ไม่มี
     clock_offset_s: int | None = Field(default=None, ge=-86400, le=86400)  # นาฬิกาตู้เร็ว/ช้า
     no_clock: bool | None = None                                          # ตู้ยังไม่ได้เวลา
 

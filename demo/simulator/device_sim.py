@@ -6,6 +6,7 @@ import json
 import math
 import os
 import random
+import statistics
 import time
 from collections import deque
 from datetime import datetime
@@ -19,7 +20,7 @@ TICK_S = 2          # demo ตรวจทุก 2 วินาที (ของ
 TELEMETRY_S = 5     # demo บันทึกทุก 5 วินาที (ของจริง 60 วินาที)
 
 controller = Controller()
-weather = {"temp": 32.0, "hum": 55.0, "sensor_fail": False, "clock_offset_s": 0, "no_clock": False}
+weather = {"temp": 32.0, "hum": 55.0, "sensor_fail": False, "sensor_fail_addr": 0, "clock_offset_s": 0, "no_clock": False}
 seen_commands = deque(maxlen=200)
 server = {"online": False}                            # เซิร์ฟเวอร์พร้อมรับข้อมูลไหม
 outbox = deque(maxlen=int(30 * 60 / TELEMETRY_S) * 3)  # เก็บได้ 30 นาทีตอนเน็ตหลุด
@@ -39,7 +40,23 @@ def now_iso():
     return "" if now is None else iso(now)
 
 
+sensor_fails = {}          # address -> อ่านไม่ได้ติดกันกี่รอบ
+sensor_reported = set()    # แจ้ง sensor_fault ไปแล้ว
 waiting_clock = []         # ค่าที่อ่านตอนยังไม่มีเวลา (เวลาแบบ monotonic, ข้อมูล)
+
+
+def check_sensors(found):
+    """เซนเซอร์บางตัวเสียครบ lost_rounds รอบ และยังมีตัวอื่นอ่านได้ -> แจ้งครั้งเดียว"""
+    for addr in (1, 2, 3):
+        if any(r["addr"] == addr for r in found):
+            sensor_fails[addr] = 0
+            sensor_reported.discard(addr)
+            continue
+        sensor_fails[addr] = sensor_fails.get(addr, 0) + 1
+        if found and addr not in sensor_reported and sensor_fails[addr] >= controller.config.get("lost_rounds", 3):
+            sensor_reported.add(addr)
+            outbox.append(("alert", {"type": "sensor_fault", "time": now_iso(),
+                                     "message": f"เซนเซอร์ตัวที่ {addr} อ่านไม่ได้ ใช้ค่าจากตัวที่เหลือ"}))
 
 
 def publish(client, topic, payload, retain=False):
@@ -106,7 +123,8 @@ def readings():
         return []
     return [{"addr": a,
              "temp": round(weather["temp"] + random.uniform(-0.3, 0.3), 1),
-             "hum": round(min(100, max(0, weather["hum"] + random.uniform(-1, 1))), 1)} for a in (1, 2, 3)]
+             "hum": round(min(100, max(0, weather["hum"] + random.uniform(-1, 1))), 1)}
+            for a in (1, 2, 3) if a != weather["sensor_fail_addr"]]
 
 
 last_readings = []
@@ -116,8 +134,9 @@ def tick(client):
     global last_readings
     last_readings = readings()
     ok = bool(last_readings)
-    temp = sorted(r["temp"] for r in last_readings)[1] if ok else None  # median ของ 3 ตัว
-    hum = sorted(r["hum"] for r in last_readings)[1] if ok else None
+    temp = statistics.median(r["temp"] for r in last_readings) if ok else None
+    hum = statistics.median(r["hum"] for r in last_readings) if ok else None
+    check_sensors(last_readings)
     now = time.time()
     clock = cabinet_time()
     for kind, message in controller.step(now, "" if clock is None else datetime.fromtimestamp(clock).strftime("%Y-%m-%d %H:%M"), temp, hum, not ok):

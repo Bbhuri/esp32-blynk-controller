@@ -280,6 +280,28 @@ void Cabinet::publishState(uint64_t nowMs, int64_t epochSec, int tz) {
   transport_->publish("state", out, true);
 }
 
+// เซนเซอร์บางตัวเสีย: ครบ lost_rounds รอบติดและยังมีตัวอื่นอ่านได้ -> แจ้งครั้งเดียว (เสียหมดใช้ sensor_lost แทน)
+void Cabinet::checkSensors(int64_t epochSec, int tz, bool anyGood) {
+  for (int i = 0; i < sampleCount_; i++) {
+    uint8_t addr = samples_[i].addr;
+    if (addr > 10) continue;
+    if (samples_[i].ok) {
+      sensorFails_[addr] = 0;
+      sensorReported_[addr] = false;
+      continue;
+    }
+    if (sensorFails_[addr] < 1000) sensorFails_[addr]++;
+    if (!anyGood || sensorReported_[addr] || sensorFails_[addr] < control_.config().lostRounds) continue;
+    sensorReported_[addr] = true;
+    char message[192];
+    snprintf(message, sizeof(message), "เซนเซอร์ตัวที่ %u อ่านไม่ได้ ใช้ค่าจากตัวที่เหลือ", (unsigned)addr);
+    JsonDocument d;
+    d["type"] = "sensor_fault"; d["message"] = message; d["time"] = epochSec > 0 ? isoTime(epochSec, tz) : "";
+    std::string out; serializeJson(d, out);
+    queue("alert", out);
+  }
+}
+
 void Cabinet::tick(uint64_t nowMs, int64_t epochSec, int tz, const SensorSample* samples, int count) {
   sampleCount_ = count > 10 ? 10 : count;
   float t[10], h[10];
@@ -296,6 +318,7 @@ void Cabinet::tick(uint64_t nowMs, int64_t epochSec, int tz, const SensorSample*
     failedPolls_++;
   }
   polled_ = true;
+  checkSensors(epochSec, tz, good > 0);
   stampWaiting(nowMs, epochSec, tz);
   evaluate(nowMs, epochSec, tz);
 

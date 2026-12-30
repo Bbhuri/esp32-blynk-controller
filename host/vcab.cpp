@@ -36,6 +36,7 @@ struct Weather {
   float temp = 32.0f;
   float hum = 55.0f;
   bool fail = false;
+  int failAddr = 0;     // เซนเซอร์ตัวที่จำลองว่าเสีย (0 = ไม่มี)
   int clockOffset = 0;  // นาฬิกาตู้เร็ว(+)/ช้า(-) กี่วินาที
   bool noClock = false; // จำลองตู้ที่ยังไม่ได้เวลา
 } weather;
@@ -48,7 +49,7 @@ float jitter(float span) { return ((float)rand() / (float)RAND_MAX * 2.0f - 1.0f
 std::string weatherJson() {
   JsonDocument d;
   d["temp"] = weather.temp; d["hum"] = weather.hum; d["sensor_fail"] = weather.fail;
-  d["clock_offset_s"] = weather.clockOffset; d["no_clock"] = weather.noClock;
+  d["sensor_fail_addr"] = weather.failAddr; d["clock_offset_s"] = weather.clockOffset; d["no_clock"] = weather.noClock;
   std::string out; serializeJson(d, out); return out;
 }
 
@@ -74,7 +75,7 @@ int main() {
   auto sample = [&](SensorSample* out) {
     for (int i = 0; i < 3; i++) {
       float h = weather.hum + jitter(1.0f);
-      out[i] = {(uint8_t)(i + 1), !weather.fail, roundf((weather.temp + jitter(0.3f)) * 10) / 10,
+      out[i] = {(uint8_t)(i + 1), !weather.fail && weather.failAddr != i + 1, roundf((weather.temp + jitter(0.3f)) * 10) / 10,
                 roundf((h < 0 ? 0 : h > 100 ? 100 : h) * 10) / 10};
     }
   };
@@ -118,6 +119,7 @@ int main() {
             if (d["temp"].is<float>()) weather.temp = d["temp"];
             if (d["hum"].is<float>()) weather.hum = d["hum"];
             if (d["sensor_fail"].is<bool>()) weather.fail = d["sensor_fail"];
+            if (d["sensor_fail_addr"].is<int>()) weather.failAddr = d["sensor_fail_addr"];
             if (d["clock_offset_s"].is<int>()) weather.clockOffset = d["clock_offset_s"];
             if (d["no_clock"].is<bool>()) weather.noClock = d["no_clock"];
             cabinet.setSimJson(weatherJson());
