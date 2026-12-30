@@ -1,0 +1,9 @@
+# ส่งเข้า image เฉพาะที่ระบุ ไฟล์อื่นใน repo (.env, เฟิร์มแวร์สำรอง, เอกสาร, รูป) จึงหลุดเข้าไปไม่ได้
+*
+!demo/server
+!demo/web
+demo/web/node_modules
+demo/web/dist
+**/.env*
+**/__pycache__
+**/.DS_Store

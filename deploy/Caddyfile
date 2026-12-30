@@ -1,0 +1,16 @@
+# HTTPS ด้านหน้าของ app  ค่า SITE_ADDRESS และ TLS มาจาก deploy/.env
+{
+	# เข้าด้วย IP เบราว์เซอร์จะไม่บอกชื่อเว็บมา ให้ใช้ใบรับรองของที่อยู่นี้
+	default_sni {$SITE_ADDRESS}
+	# ไม่ใช้ HTTP/3 เพราะไม่ได้เปิดพอร์ต UDP
+	servers {
+		protocols h1 h2
+	}
+}
+
+# http:// ถูกส่งต่อไป https:// ให้เอง
+{$SITE_ADDRESS} {
+	tls {$TLS}
+	# ห้ามตั้ง timeout ต่ำกว่า 15 วินาที เพราะการสั่งงานรอผลจากตู้ได้ถึง 10 วินาที
+	reverse_proxy app:8000
+}
