@@ -35,8 +35,8 @@ services:
       DB_PORT: 5432
       DB_PASSWORD: ${DB_PASSWORD:?}
       MQTT_HOST: mqtt
-      MQTT_USER: ${MQTT_USER:?}
-      MQTT_PASSWORD: ${MQTT_PASSWORD:?}
+      MQTT_USER: backend
+      MQTT_PASSWORD: ${MQTT_BACKEND_PASSWORD:?}
       JWT_SECRET: ${JWT_SECRET:?}
       KEEPER_PASSWORD: ${KEEPER_PASSWORD:?}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?}
@@ -57,12 +57,23 @@ services:
     <<: *common
     image: eclipse-mosquitto:2
     environment:
-      MQTT_USER: ${MQTT_USER:?}
-      MQTT_PASSWORD: ${MQTT_PASSWORD:?}
+      BACKEND_PASSWORD: ${MQTT_BACKEND_PASSWORD:?}
+      CABINET_PASSWORD: ${MQTT_CABINET_PASSWORD:?}
     # สร้างไฟล์รหัสผ่านใหม่ทุกครั้งที่เริ่ม แก้รหัสใน .env แล้วจึงมีผลทันที (ไม่รับผู้ใช้นิรนาม)
-    command: sh -c 'rm -f /tmp/passwd && mosquitto_passwd -c -b /tmp/passwd "$$MQTT_USER" "$$MQTT_PASSWORD" && chown mosquitto:mosquitto /tmp/passwd && exec mosquitto -c /mosquitto/config/mosquitto.conf'
+    command:
+      - sh
+      - -c
+      - |
+        set -e
+        rm -f /tmp/passwd
+        mosquitto_passwd -c -b /tmp/passwd backend "$$BACKEND_PASSWORD"
+        mosquitto_passwd -b /tmp/passwd cabinet "$$CABINET_PASSWORD"
+        cp /mosquitto/config/acl /tmp/acl
+        chown mosquitto:mosquitto /tmp/passwd /tmp/acl
+        chmod 600 /tmp/passwd /tmp/acl
+        exec mosquitto -c /mosquitto/config/mosquitto.conf
     volumes:
-      - ../demo/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./mosquitto:/mosquitto/config:ro
     ports:
       - "${MQTT_BIND:?รัน deploy/init-env.sh ก่อน}:1883:1883"   # ไม่เข้ารหัส ไฟร์วอลล์ต้องรับเฉพาะจากตู้
 

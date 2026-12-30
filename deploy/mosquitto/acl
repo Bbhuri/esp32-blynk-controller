@@ -1,0 +1,22 @@
+# สิทธิ์ของแต่ละบัญชี หัวข้อที่ไม่ได้เขียนไว้ใช้ไม่ได้ (mosquitto ทิ้งข้อความเงียบๆ ไม่แจ้งผู้ส่ง)
+user cabinet
+topic write gl/gh1/telemetry
+topic write gl/gh1/state
+topic write gl/gh1/ack
+topic write gl/gh1/alert
+topic write gl/gh1/event
+topic write gl/gh1/config_state
+topic read gl/gh1/command
+topic read gl/gh1/config
+topic read gl/gh1/server
+
+user backend
+topic write gl/gh1/command
+topic write gl/gh1/config
+topic write gl/gh1/server
+topic read gl/gh1/telemetry
+topic read gl/gh1/state
+topic read gl/gh1/ack
+topic read gl/gh1/alert
+topic read gl/gh1/event
+topic read gl/gh1/config_state
