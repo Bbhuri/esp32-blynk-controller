@@ -11,6 +11,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Annotated
+from urllib.parse import quote
 
 import bcrypt
 import jwt
@@ -26,7 +27,8 @@ import notify
 
 BASE = "gl/gh1/"
 ROOT = Path(__file__).parent
-DB_URL = (f"postgresql://greenhouse:{os.environ['DB_PASSWORD']}@{os.environ.get('DB_HOST', '127.0.0.1')}:"
+# quote: รหัสที่มี @ : / # ต้องไม่ทำให้ที่อยู่เพี้ยน
+DB_URL = (f"postgresql://greenhouse:{quote(os.environ['DB_PASSWORD'], safe='')}@{os.environ.get('DB_HOST', '127.0.0.1')}:"
           f"{os.environ.get('DB_PORT', 5433)}/greenhouse?connect_timeout=5")
 ENABLE_SIM = os.environ.get("ENABLE_SIM") == "1"  # เปิดตัวจำลองสภาพอากาศและหน้า /docs เฉพาะชุด demo และชุดทดสอบ
 SECRET = os.environ["JWT_SECRET"]
