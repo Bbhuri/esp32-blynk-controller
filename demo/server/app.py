@@ -10,22 +10,25 @@ import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Annotated
 
 import bcrypt
 import jwt
 import paho.mqtt.client as mqtt
 import psycopg
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 from psycopg.rows import dict_row
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 import notify
 
 BASE = "gl/gh1/"
 ROOT = Path(__file__).parent
-DB_URL = f"postgresql://greenhouse:{os.environ['DB_PASSWORD']}@127.0.0.1:{os.environ.get('DB_PORT', 5433)}/greenhouse"
+DB_URL = (f"postgresql://greenhouse:{os.environ['DB_PASSWORD']}@{os.environ.get('DB_HOST', '127.0.0.1')}:"
+          f"{os.environ.get('DB_PORT', 5433)}/greenhouse?connect_timeout=5")
+ENABLE_SIM = os.environ.get("ENABLE_SIM") == "1"  # เปิดตัวจำลองสภาพอากาศและหน้า /docs เฉพาะชุด demo และชุดทดสอบ
 SECRET = os.environ["JWT_SECRET"]
 ACK_TIMEOUT_S = 10
 COMMAND_TTL_S = int(os.environ.get("COMMAND_TTL_S", 30))              # อายุคำสั่ง ตู้เทียบกับนาฬิกาของตู้เอง
@@ -33,11 +36,16 @@ CLOCK_DRIFT_LIMIT_S = int(os.environ.get("CLOCK_DRIFT_LIMIT_S", 15))  # ต้�
 CLOCK_UNSYNCED_S = int(os.environ.get("CLOCK_UNSYNCED_S", 120))       # ตู้ออนไลน์แต่ไม่มีเวลานานเท่านี้จึงเตือน
 OFFLINE_ALERT_S = int(os.environ.get("OFFLINE_ALERT_S", 60))          # ไม่ได้ state นานเท่านี้ถือว่าตู้หลุด (แจ้งเตือน)
 
+LOGIN_TRIES, LOGIN_WINDOW_S = 5, 300                                  # ใส่รหัสผิดได้กี่ครั้งในช่วงกี่วินาที
+
+# ต้องรัน uvicorn แค่ 1 worker: ตัวแปรด้านล่างอยู่ในหน่วยความจำของโปรเซสเดียว และ client_id ของ MQTT ซ้ำกันจะเตะกันหลุดวนไป
 state = {"data": None, "received": 0.0, "drift": None}
 # ตัวนับของเหตุการณ์ที่ต้องแจ้งครั้งเดียว กลับมาปกติแล้วจึงเริ่มใหม่
 watch = {"bad_clock": 0, "drift_alerted": False, "unsynced_since": None, "unsynced_alerted": False,
          "offline_alerted": False}
 waiting = {}  # command_id -> Event ของคำขอที่รอผลจากตู้อยู่
+attempts = {}  # (ชื่อ, IP) -> เวลาที่ลองรหัส ล้างเมื่อใส่ถูก
+attempts_lock = threading.Lock()
 bus = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="backend")
 
 
@@ -71,7 +79,7 @@ def init_db():
             if attempt == 29:
                 raise
             time.sleep(1)
-    # บัญชีทดสอบของ demo (รหัสอยู่ใน demo/.env)
+    # บัญชีเริ่มต้น รหัสใน .env ใช้ตอนสร้างครั้งแรกเท่านั้น หลังจากนั้นเปลี่ยนรหัสที่หน้าเว็บ
     for name, env, role in (("keeper", "KEEPER_PASSWORD", "keeper"), ("admin", "ADMIN_PASSWORD", "admin")):
         query("INSERT INTO users (name, password_hash, role) VALUES (%s,%s,%s) ON CONFLICT (name) DO NOTHING",
               (name, hash_password(os.environ[env]), role))
@@ -193,7 +201,7 @@ async def lifespan(_):
     bus.on_connect, bus.on_message = on_connect, on_message
     bus.will_set(BASE + "server", json.dumps({"online": False}), qos=1, retain=True)
     bus.reconnect_delay_set(1, 5)
-    bus.connect_async("127.0.0.1", int(os.environ.get("MQTT_PORT", 1883)))
+    bus.connect_async(os.environ.get("MQTT_HOST", "127.0.0.1"), int(os.environ.get("MQTT_PORT", 1883)))
     bus.loop_start()
     stop = threading.Event()
     threading.Thread(target=watch_cabinet, args=(stop,), daemon=True).start()
@@ -207,7 +215,20 @@ async def lifespan(_):
     bus.loop_stop()
 
 
-app = FastAPI(title="GreenLeaf demo", lifespan=lifespan)
+app = FastAPI(title="GreenLeaf demo", lifespan=lifespan, openapi_url="/openapi.json" if ENABLE_SIM else None)
+
+
+@app.get("/api/health")
+def health():
+    """สุขภาพของ server เท่านั้น ตู้หลุดไม่นับว่า server เสีย และไม่บอกสาเหตุเพราะไม่ต้องล็อกอิน"""
+    try:
+        query("SELECT 1")
+        ok = bus.is_connected()
+    except psycopg.Error:
+        ok = False
+    if not ok:
+        raise HTTPException(503, "ไม่พร้อมใช้งาน")
+    return {"ok": True}
 
 
 # ---------- สิทธิ์ ----------
@@ -216,14 +237,47 @@ class Login(BaseModel):
     password: str
 
 
+def limit_tries(name, ip):
+    """นับก่อนตรวจรหัส คำขอที่ยิงมาพร้อมกันจึงเกินจำนวนไม่ได้ IP จริงหลัง proxy มาจาก uvicorn (FORWARDED_ALLOW_IPS)"""
+    now, key = time.monotonic(), (name[:40], ip)
+    with attempts_lock:
+        for old in [k for k, times in attempts.items() if now - times[-1] >= LOGIN_WINDOW_S]:
+            del attempts[old]
+        times = [t for t in attempts.get(key, []) if now - t < LOGIN_WINDOW_S]
+        if len(times) >= LOGIN_TRIES:
+            wait = int(LOGIN_WINDOW_S - (now - times[0])) + 1
+            raise HTTPException(429, f"ใส่รหัสผิดหลายครั้ง ลองใหม่ในอีก {-(-wait // 60)} นาที", {"Retry-After": str(wait)})
+        attempts[key] = times + [now]
+
+
+def clear_tries(name, ip=None):
+    with attempts_lock:
+        for key in [k for k in attempts if k[0] == name[:40] and ip in (None, k[1])]:
+            del attempts[key]
+
+
+def client_ip(request: Request):
+    return request.client.host if request.client else ""
+
+
+def password_ok(user, password):
+    return not too_long(password) and bcrypt.checkpw(password.encode(), user["password_hash"].encode())
+
+
+def make_token(user):
+    # ver เปลี่ยนทุกครั้งที่เปลี่ยนรหัส token เก่าจึงใช้ไม่ได้ทันที
+    return jwt.encode({"sub": str(user["id"]), "ver": user["token_version"],
+                       "exp": datetime.now(timezone.utc) + timedelta(hours=12)}, SECRET)
+
+
 def current_user(authorization: str = Header(default="")):
     try:
         claims = jwt.decode(authorization.removeprefix("Bearer "), SECRET, algorithms=["HS256"])
     except jwt.PyJWTError:
         raise HTTPException(401, "กรุณาเข้าสู่ระบบ")
-    user = query("SELECT id, name, role FROM users WHERE id=%s", (int(claims["sub"]),), one=True)
-    if not user:
-        raise HTTPException(401, "ไม่พบผู้ใช้")
+    user = query("SELECT id, name, role, token_version FROM users WHERE id=%s", (int(claims["sub"]),), one=True)
+    if not user or claims.get("ver", 0) != user["token_version"]:
+        raise HTTPException(401, "กรุณาเข้าสู่ระบบใหม่")
     return user
 
 
@@ -239,13 +293,14 @@ keeper, admin = require("keeper"), require("admin")
 
 
 @app.post("/api/login")
-def login(body: Login):
+def login(body: Login, ip=Depends(client_ip)):
+    limit_tries(body.name, ip)
     user = query("SELECT * FROM users WHERE name=%s", (body.name,), one=True)
-    if not user or too_long(body.password) or not bcrypt.checkpw(body.password.encode(), user["password_hash"].encode()):
+    if not user or not password_ok(user, body.password):
         raise HTTPException(401, "ชื่อหรือรหัสผ่านไม่ถูกต้อง")
-    token = jwt.encode({"sub": str(user["id"]), "exp": datetime.now(timezone.utc) + timedelta(hours=12)}, SECRET)
+    clear_tries(body.name, ip)
     audit(user["id"], "เข้าสู่ระบบ")
-    return {"token": token, "name": user["name"], "role": user["role"]}
+    return {"token": make_token(user), "name": user["name"], "role": user["role"]}
 
 
 # ---------- ข้อมูล ----------
@@ -424,11 +479,61 @@ def list_audit(user=Depends(current_user)):
                  "LEFT JOIN users u ON u.id=a.user_id ORDER BY a.id DESC LIMIT 50")
 
 
+Password = Annotated[str, Field(min_length=8, max_length=72)]  # ห้ามตัดช่องว่าง ไม่งั้นรหัสที่เก็บจะไม่ตรงกับที่ผู้ใช้พิมพ์
+
+
 class NewUser(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
-    name: str = Field(min_length=3, max_length=40)
-    password: str = Field(min_length=8, max_length=72)
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=40)]
+    password: Password
     role: str = Field(pattern="^(admin|keeper)$")
+
+
+class ChangePassword(BaseModel):
+    current: str
+    password: Password
+
+
+class ResetPassword(BaseModel):
+    password: Password
+
+
+def check_length(password):
+    if too_long(password):
+        raise HTTPException(400, "รหัสผ่านยาวเกินไป (ภาษาไทยได้ไม่เกิน 24 ตัว)")
+
+
+def save_password(user_id, password):
+    return query("UPDATE users SET password_hash=%s, token_version=token_version+1 WHERE id=%s "
+                 "RETURNING id, name, token_version", (hash_password(password), user_id), one=True)
+
+
+@app.put("/api/me/password")
+def change_password(body: ChangePassword, user=Depends(current_user), ip=Depends(client_ip)):
+    check_length(body.password)
+    tries = f"รหัสเดิมของ {user['id']}"  # นับแยกจากหน้าล็อกอิน
+    limit_tries(tries, ip)
+    # ตอบ 400 ไม่ใช่ 401 เพราะหน้าเว็บถือว่า 401 คือหมดเวลาเข้าสู่ระบบ
+    if not password_ok(query("SELECT password_hash FROM users WHERE id=%s", (user["id"],), one=True), body.current):
+        raise HTTPException(400, "รหัสผ่านเดิมไม่ถูกต้อง")
+    clear_tries(tries, ip)
+    if body.password == body.current:
+        raise HTTPException(400, "รหัสผ่านใหม่ต้องไม่ซ้ำกับรหัสเดิม")
+    saved = save_password(user["id"], body.password)
+    audit(user["id"], "เปลี่ยนรหัสผ่านของตัวเอง")
+    return {"token": make_token(saved)}  # เครื่องนี้ใช้ต่อได้ เครื่องอื่นต้องเข้าสู่ระบบใหม่
+
+
+@app.put("/api/users/{user_id}/password")
+def reset_password(user_id: int, body: ResetPassword, user=Depends(admin)):
+    check_length(body.password)
+    if user_id == user["id"]:
+        raise HTTPException(400, "เปลี่ยนรหัสของตัวเองที่เมนูบัญชี (ต้องใส่รหัสเดิม)")
+    saved = save_password(user_id, body.password)
+    if not saved:
+        raise HTTPException(404, "ไม่พบผู้ใช้")
+    clear_tries(saved["name"])  # ผู้ใช้ที่ถูกล็อกเพราะลืมรหัส เข้าด้วยรหัสใหม่ได้เลย
+    audit(user["id"], "ตั้งรหัสผ่านใหม่ให้ผู้ใช้", saved["name"])
+    return {"ok": True}
 
 
 @app.get("/api/users")
@@ -438,8 +543,7 @@ def list_users(user=Depends(admin)):
 
 @app.post("/api/users")
 def add_user(body: NewUser, user=Depends(admin)):
-    if too_long(body.password):
-        raise HTTPException(400, "รหัสผ่านยาวเกินไป (ภาษาไทยได้ไม่เกิน 24 ตัว)")
+    check_length(body.password)
     row = query("INSERT INTO users (name, password_hash, role) VALUES (%s,%s,%s) ON CONFLICT (name) DO NOTHING RETURNING id",
                 (body.name, hash_password(body.password), body.role), one=True)
     if not row:
@@ -458,10 +562,13 @@ class Weather(BaseModel):
     no_clock: bool | None = None                                          # ตู้ยังไม่ได้เวลา
 
 
-@app.post("/api/sim")
 def simulate(body: Weather, user=Depends(keeper)):
     bus.publish(BASE + "sim", json.dumps(body.model_dump(exclude_none=True)), qos=1)
     return {"ok": True}
+
+
+if ENABLE_SIM:
+    app.post("/api/sim")(simulate)
 
 
 dist = ROOT.parent / "web" / "dist"

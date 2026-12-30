@@ -8,11 +8,11 @@ import { useForm } from '@mantine/form';
 import { useMediaQuery } from '@mantine/hooks';
 import { Notifications } from '@mantine/notifications';
 import {
-  IconAlertTriangle, IconHistory, IconHome, IconLogout, IconPlant2, IconSettings, IconUser, IconUsers,
+  IconAlertTriangle, IconHistory, IconHome, IconKey, IconLogout, IconPlant2, IconSettings, IconUser, IconUsers,
 } from '@tabler/icons-react';
 import { api, session } from './api.js';
 import { Dashboard, ROLE_NAME, usePoll } from './pages.jsx';
-import { Settings, Users } from './forms.jsx';
+import { PasswordModal, Settings, Users } from './forms.jsx';
 import History from './history.jsx';
 import '@mantine/core/styles.css';
 import '@mantine/dates/styles.css';
@@ -82,6 +82,7 @@ function Login({ onLogin }) {
 
 function Shell({ user, onLogout }) {
   const [page, setPage] = useState('home');
+  const [password, setPassword] = useState(undefined);
   const mobile = useMediaQuery('(max-width: 47.99em)');
   const [data, , failed, patch] = usePoll('/state', 2000);
   const live = data && { ...data, online: !failed && data.online };
@@ -121,6 +122,7 @@ function Shell({ user, onLogout }) {
               </Menu.Target>
               <Menu.Dropdown>
                 <Menu.Label>{user.name} · {ROLE_NAME[user.role]}</Menu.Label>
+                <Menu.Item leftSection={<IconKey size={16} />} onClick={() => setPassword(null)}>เปลี่ยนรหัสผ่าน</Menu.Item>
                 <Menu.Item leftSection={<IconLogout size={16} />} onClick={onLogout}>ออกจากระบบ</Menu.Item>
               </Menu.Dropdown>
             </Menu>
@@ -155,8 +157,9 @@ function Shell({ user, onLogout }) {
           {page === 'home' && <Dashboard live={live} role={user.role} onState={(state) => patch((d) => d && { ...d, state })} />}
           {page === 'settings' && <Settings role={user.role} />}
           {page === 'history' && <History role={user.role} />}
-          {page === 'users' && <Users />}
+          {page === 'users' && <Users me={user.name} />}
         </Stack>
+        <PasswordModal target={password} onClose={() => setPassword(undefined)} />
       </AppShell.Main>
 
       <AppShell.Footer hidden={!mobile}>

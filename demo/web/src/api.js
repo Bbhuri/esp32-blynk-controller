@@ -5,15 +5,17 @@ export const session = {
 };
 
 export async function api(path, { method = 'GET', body } = {}) {
+  const token = session.get()?.token;
   const response = await fetch(`/api${path}`, {
     method,
     headers: {
       'Content-Type': 'application/json',
-      ...(session.get() && { Authorization: `Bearer ${session.get().token}` }),
+      ...(token && { Authorization: `Bearer ${token}` }),
     },
     body: body && JSON.stringify(body),
   }).catch(() => { throw new Error('ติดต่อเซิร์ฟเวอร์ไม่ได้'); });
-  if (response.status === 401 && path !== '/login') {
+  // คำขอที่ส่งไปก่อนเปลี่ยนรหัสผ่านใช้ token เก่า ไม่นับว่าหมดเวลาเข้าสู่ระบบ
+  if (response.status === 401 && path !== '/login' && token === session.get()?.token) {
     session.clear();
     location.reload();
   }

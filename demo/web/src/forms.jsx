@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react';
 import {
-  ActionIcon, Alert, Badge, Button, Card, Group, List, Loader, NumberInput, PasswordInput, Radio, SimpleGrid, Stack,
+  ActionIcon, Alert, Badge, Button, Card, Group, List, Loader, Modal, NumberInput, PasswordInput, Radio, SimpleGrid, Stack,
   Text, TextInput, Title,
 } from '@mantine/core';
 import { TimePicker } from '@mantine/dates';
 import { useForm } from '@mantine/form';
 import { notifications } from '@mantine/notifications';
 import { IconInfoCircle, IconPlus, IconTrash } from '@tabler/icons-react';
-import { api } from './api.js';
+import { api, session } from './api.js';
 import { ROLE_NAME, showError, usePoll } from './pages.jsx';
 
 const MAX_TIMES = 6;
@@ -210,14 +210,75 @@ export function Settings({ role }) {
 
 const bytes = (text) => new TextEncoder().encode(text).length;
 
-export function Users() {
+const checkPassword = (v) => (
+  v.length < 8 ? 'อย่างน้อย 8 ตัว' : bytes(v) > 72 ? 'ยาวเกินไป (ภาษาไทยได้ไม่เกิน 24 ตัว)' : null
+);
+
+/** ฟอร์มตั้งรหัสใหม่: target = ผู้ใช้ที่ admin ตั้งรหัสให้ ไม่ส่งมา = เปลี่ยนรหัสของตัวเอง (ต้องใส่รหัสเดิม) */
+function PasswordForm({ target, onDone }) {
+  const [busy, setBusy] = useState(false);
+  const form = useForm({
+    initialValues: { current: '', password: '', confirm: '' },
+    validate: {
+      current: (v) => (target || v ? null : 'กรุณากรอกรหัสผ่านเดิม'),
+      password: checkPassword,
+      confirm: (v, all) => (v === all.password ? null : 'รหัสผ่านสองช่องไม่ตรงกัน'),
+    },
+    validateInputOnBlur: true,
+  });
+  const save = ({ current, password }) => {
+    setBusy(true);
+    const request = target
+      ? api(`/users/${target.id}/password`, { method: 'PUT', body: { password } })
+      : api('/me/password', { method: 'PUT', body: { current, password } })
+        .then(({ token }) => session.set({ ...session.get(), token }));
+    request
+      .then(() => {
+        notifications.show({
+          color: 'green',
+          title: target ? `ตั้งรหัสใหม่ให้ ${target.name} แล้ว` : 'เปลี่ยนรหัสผ่านแล้ว',
+          message: target ? 'แจ้งรหัสใหม่ให้เจ้าของบัญชี' : 'เครื่องอื่นที่เข้าสู่ระบบค้างไว้ต้องเข้าใหม่',
+        });
+        onDone();
+      })
+      .catch((e) => { showError(e); setBusy(false); });
+  };
+  return (
+    <form onSubmit={form.onSubmit(save)} noValidate>
+      <Stack>
+        {target
+          ? <Text size="sm" c="dimmed">{target.name} จะถูกออกจากระบบทุกเครื่อง และต้องเข้าด้วยรหัสใหม่</Text>
+          : <PasswordInput size="md" label="รหัสผ่านเดิม" autoComplete="current-password" data-autofocus
+              {...form.getInputProps('current')} />}
+        <PasswordInput size="md" label="รหัสผ่านใหม่" placeholder="อย่างน้อย 8 ตัว" autoComplete="new-password"
+          {...form.getInputProps('password')} />
+        <PasswordInput size="md" label="ยืนยันรหัสผ่านใหม่" placeholder="พิมพ์รหัสผ่านใหม่อีกครั้ง"
+          autoComplete="new-password" {...form.getInputProps('confirm')} />
+        <Button type="submit" size="md" loading={busy}>บันทึกรหัสผ่าน</Button>
+      </Stack>
+    </form>
+  );
+}
+
+/** target: undefined = ปิด, null = รหัสของตัวเอง, ผู้ใช้ = admin ตั้งให้ */
+export function PasswordModal({ target, onClose }) {
+  return (
+    <Modal opened={target !== undefined} onClose={onClose} centered transitionProps={{ duration: 0 }}
+      title={target ? 'ตั้งรหัสผ่านใหม่' : 'เปลี่ยนรหัสผ่าน'} closeButtonProps={{ 'aria-label': 'ปิด' }}>
+      <PasswordForm target={target} onDone={onClose} />
+    </Modal>
+  );
+}
+
+export function Users({ me }) {
+  const [resetting, setResetting] = useState(undefined);
   const [users, reload] = usePoll('/users', 10000);
   const [busy, setBusy] = useState(false);
   const form = useForm({
     initialValues: { name: '', password: '', confirm: '', role: 'keeper' },
     validate: {
       name: (v) => (v.trim().length < 3 ? 'อย่างน้อย 3 ตัวอักษร' : v.trim().length > 40 ? 'ไม่เกิน 40 ตัวอักษร' : null),
-      password: (v) => (v.length < 8 ? 'อย่างน้อย 8 ตัว' : bytes(v) > 72 ? 'ยาวเกินไป (ภาษาไทยได้ไม่เกิน 24 ตัว)' : null),
+      password: checkPassword,
       confirm: (v, all) => (v === all.password ? null : 'รหัสผ่านสองช่องไม่ตรงกัน'),
     },
     validateInputOnBlur: true,
@@ -259,12 +320,17 @@ export function Users() {
       <Section title="ผู้ใช้ทั้งหมด" hint={`${users?.length ?? '…'} บัญชี`}>
         {(users || []).map((u) => (
           <Group key={u.id} justify="space-between" wrap="nowrap">
-            <Text fw={500} truncate>{u.name}</Text>
-            <Badge variant="light" tt="none" color={u.role === 'admin' ? 'grape' : 'leaf'} style={{ flexShrink: 0 }}>
-              {ROLE_NAME[u.role]}
-            </Badge>
+            <Stack gap={2} align="flex-start" miw={0}>
+              <Text fw={500} truncate maw="100%">{u.name}</Text>
+              <Badge variant="light" tt="none" color={u.role === 'admin' ? 'grape' : 'leaf'}>{ROLE_NAME[u.role]}</Badge>
+            </Stack>
+            {u.name !== me && (
+              <Button variant="default" style={{ flexShrink: 0 }} onClick={() => setResetting(u)}
+                aria-label={`ตั้งรหัสใหม่ให้ ${u.name}`}>ตั้งรหัสใหม่</Button>
+            )}
           </Group>
         ))}
+        <PasswordModal target={resetting} onClose={() => setResetting(undefined)} />
       </Section>
     </SimpleGrid>
   );

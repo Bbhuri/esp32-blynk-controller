@@ -5,6 +5,8 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash text NOT NULL,
   role text NOT NULL CHECK (role IN ('admin','keeper'))
 );
+-- เพิ่มทุกครั้งที่เปลี่ยนรหัสผ่าน ทำให้ token เก่าใช้ไม่ได้
+ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version int NOT NULL DEFAULT 0;
 CREATE TABLE IF NOT EXISTS greenhouses (id serial PRIMARY KEY, name text NOT NULL, location text, crop_name text);
 CREATE TABLE IF NOT EXISTS sensors (
   id serial PRIMARY KEY, greenhouse_id int REFERENCES greenhouses, address int UNIQUE, type text, position text

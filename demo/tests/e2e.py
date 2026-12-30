@@ -78,16 +78,25 @@ def compose(*args):
                    capture_output=True)
 
 
-def call(path, method="GET", body=None, token=None):
+def call(path, method="GET", body=None, token=None, ip=None):
     request = urllib.request.Request(
         URL + "/api" + path, method=method, data=None if body is None else json.dumps(body).encode(),
-        headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"})
+        headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}",
+                 **({"X-Forwarded-For": ip} if ip else {})})  # server เชื่อหัวนี้เฉพาะจาก proxy ในเครื่อง
     try:
         with urllib.request.urlopen(request, timeout=15) as r:
             raw = r.read().decode()
             return r.status, json.loads(raw) if r.headers.get_content_type() == "application/json" else raw
     except urllib.error.HTTPError as e:
         return e.code, e.read().decode()
+
+
+def page_status(path):
+    try:
+        with urllib.request.urlopen(URL + path, timeout=15) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
 
 
 def check(name, ok, detail=""):
@@ -108,8 +117,8 @@ def wait_for(condition, seconds=10):
     return False
 
 
-def login(name, password):
-    return call("/login", "POST", {"name": name, "password": password})
+def login(name, password, ip=None):
+    return call("/login", "POST", {"name": name, "password": password}, ip=ip)
 
 
 def run():
@@ -168,6 +177,29 @@ def run():
     check("เพิ่มผู้ใช้ได้", call("/users", "POST", new, admin)[0] == 200)
     check("ชื่อซ้ำถูกปฏิเสธ", call("/users", "POST", new, admin)[0] == 409)
     check("ผู้ใช้ใหม่ล็อกอินได้", login("somchai", "long-enough-1")[0] == 200)
+
+    print("--- รหัสผ่าน")
+    first = login("somchai", "long-enough-1")[1]["token"]
+    statuses = [login("somchai", "wrong")[0] for _ in range(6)]
+    check("ใส่รหัสผิด 5 ครั้ง -> ครั้งต่อไปถูกพัก", statuses == [401] * 5 + [429], statuses)
+    check("ระหว่างพัก รหัสถูกก็ยังเข้าไม่ได้", login("somchai", "long-enough-1")[0] == 429)
+    check("ผู้ใช้อื่นยังเข้าได้", login("keeper", os.environ["KEEPER_PASSWORD"])[0] == 200)
+    check("ชื่อเดียวกันจากเครื่องอื่นยังเข้าได้", login("somchai", "long-enough-1", ip="10.9.9.9")[0] == 200)
+    somchai = next(u["id"] for u in call("/users", token=admin)[1] if u["name"] == "somchai")
+    reset = f"/users/{somchai}/password"
+    check("ผู้ดูแลโรงเรือนตั้งรหัสให้คนอื่นไม่ได้", call(reset, "PUT", {"password": "long-enough-2"}, keeper)[0] == 403)
+    check("ผู้ดูแลระบบตั้งรหัสใหม่ให้ได้", call(reset, "PUT", {"password": "long-enough-2"}, admin)[0] == 200)
+    check("ตั้งรหัสใหม่แล้ว token เก่าใช้ไม่ได้", call("/state", token=first)[0] == 401)
+    check("ตั้งรหัสใหม่แล้ว รหัสเก่าใช้ไม่ได้", login("somchai", "long-enough-1")[0] == 401)
+    status, data = login("somchai", "long-enough-2")
+    check("ตั้งรหัสใหม่แล้วเข้าได้เลย ไม่ต้องรอครบเวลาพัก", status == 200, data)
+    second = data["token"]
+    status = call("/me/password", "PUT", {"current": "wrong", "password": "long-enough-3"}, second)[0]
+    check("เปลี่ยนรหัสตัวเองต้องใส่รหัสเดิมให้ถูก", status == 400, status)
+    status, data = call("/me/password", "PUT", {"current": "long-enough-2", "password": "long-enough-3"}, second)
+    check("เปลี่ยนรหัสตัวเองได้ และ token ใหม่ใช้ต่อได้", status == 200 and call("/state", token=data["token"])[0] == 200, data)
+    check("เปลี่ยนรหัสแล้ว token เดิมใช้ไม่ได้", call("/state", token=second)[0] == 401)
+    check("เปลี่ยนรหัสแล้ว รหัสเดิมใช้ไม่ได้", login("somchai", "long-enough-2")[0] == 401)
 
     print("--- ควบคุม")
     check("ตู้จำลองออนไลน์", wait_for(lambda: get("/state")["online"]))
@@ -353,7 +385,9 @@ def run():
     check("Telegram กลับมา -> ส่งได้ครั้งเดียว", wait_for(lambda: len(sent("ทดสอบตอน Telegram ล่ม")) == 1, 30), FakeTelegram.messages[-3:])
 
     stop("server")
-    start_server(TELEGRAM_BOT_TOKEN="")
+    start_server(TELEGRAM_BOT_TOKEN="", ENABLE_SIM="")
+    check("ไม่ตั้ง ENABLE_SIM -> จำลองสภาพไม่ได้", call("/sim", "POST", {"temp": 40}, keeper)[0] in (404, 405))
+    check("ไม่ตั้ง ENABLE_SIM -> ไม่มีหน้า docs", [page_status(p) for p in ("/docs", "/redoc", "/openapi.json")] == [404] * 3)
     publish_after = "ทดสอบตอนไม่ตั้ง token"
     wait_for(lambda: get("/state")["online"], 20)
     time.sleep(2)
@@ -392,11 +426,20 @@ def run():
         time.sleep(12)
         down()
         time.sleep(20)
+        if label == "broker ขาด":
+            check("broker ขาด -> health เป็น 503", call("/health")[0] == 503)
         up()
         wait_for(lambda: get("/state")["online"], 30)
         time.sleep(12)
         gap = largest_gap()
         check(f"{label} 20 วินาที -> ส่งข้อมูลย้อนหลังครบ", gap <= 9, f"gap {gap:.0f} s")
+
+    check("ทุกอย่างปกติ -> health เป็น 200", wait_for(lambda: call("/health")[0] == 200))
+    compose("pause", "db")  # ฐานข้อมูลทดสอบอยู่ในหน่วยความจำ หยุดจริงแล้วข้อมูลหาย
+    status = call("/health")[0]
+    compose("unpause", "db")
+    check("ฐานข้อมูลไม่ตอบ -> health เป็น 503", status == 503, status)
+    check("ฐานข้อมูลกลับมา -> health เป็น 200", wait_for(lambda: call("/health")[0] == 200))
 
     offline_before = len(alerts_of("cabinet_offline"))
     stop("sim")
