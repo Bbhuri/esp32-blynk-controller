@@ -22,6 +22,8 @@ Config defaultConfig() {
   c.manualMinutes = 5;
   c.lostRounds = 3;
   c.fanRestSeconds = 60;
+  c.fanMaxRunMinutes = 60.0f;
+  c.fanCutRestMinutes = 5.0f;
   return c;
 }
 
@@ -34,7 +36,8 @@ bool sameConfig(const Config& a, const Config& b) {
          a.waterMinutes == b.waterMinutes && a.maxRunMinutes == b.maxRunMinutes && a.restMinutes == b.restMinutes &&
          a.checkSeconds == b.checkSeconds && a.recordSeconds == b.recordSeconds &&
          a.manualMinutes == b.manualMinutes && a.lostRounds == b.lostRounds &&
-         a.fanRestSeconds == b.fanRestSeconds && a.updatedAtMs == b.updatedAtMs;
+         a.fanRestSeconds == b.fanRestSeconds &&
+         a.fanMaxRunMinutes == b.fanMaxRunMinutes && a.fanCutRestMinutes == b.fanCutRestMinutes && a.updatedAtMs == b.updatedAtMs;
 }
 
 void normalizeWaterTimes(Config& c) {
@@ -76,6 +79,8 @@ const char* validate(const Config& c) {
   if (c.manualMinutes < 1 || c.manualMinutes > 120) return "เวลาคำสั่งต้องอยู่ระหว่าง 1 ถึง 120 นาที";
   if (c.lostRounds < 1 || c.lostRounds > 10) return "จำนวนรอบที่ถือว่าเสียต้องอยู่ระหว่าง 1 ถึง 10";
   if (c.fanRestSeconds > 600) return "เวลาพักพัดลมต้องอยู่ระหว่าง 0 ถึง 600 วินาที";
+  if (!(c.fanMaxRunMinutes >= 0.0f && c.fanMaxRunMinutes <= 1440.0f)) return "เวลาพัดลมเปิดต่อเนื่องต้องอยู่ระหว่าง 0 ถึง 1440 นาที";
+  if (!(c.fanCutRestMinutes > 0.0f && c.fanCutRestMinutes <= 60.0f)) return "เวลาพักพัดลมหลังเปิดครบเวลาต้องมากกว่า 0 และไม่เกิน 60 นาที";
   return nullptr;
 }
 

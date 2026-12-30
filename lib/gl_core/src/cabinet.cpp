@@ -54,6 +54,7 @@ void Cabinet::publishConfigState() {
   d["check_seconds"] = c.checkSeconds; d["record_seconds"] = c.recordSeconds;
   d["manual_minutes"] = c.manualMinutes; d["lost_rounds"] = c.lostRounds;
   d["fan_rest_seconds"] = c.fanRestSeconds;
+  d["fan_max_run_minutes"] = c.fanMaxRunMinutes; d["fan_cut_rest_minutes"] = c.fanCutRestMinutes;
   d["updated_at_ms"] = c.updatedAtMs;
   std::string out;
   serializeJson(d, out);
@@ -111,6 +112,8 @@ void Cabinet::handleConfig(const std::string& payload) {
   if (doc["manual_minutes"].is<uint16_t>()) c.manualMinutes = doc["manual_minutes"];
   if (doc["lost_rounds"].is<uint16_t>()) c.lostRounds = doc["lost_rounds"];
   if (doc["fan_rest_seconds"].is<uint16_t>()) c.fanRestSeconds = doc["fan_rest_seconds"];
+  if (doc["fan_max_run_minutes"].is<float>()) c.fanMaxRunMinutes = doc["fan_max_run_minutes"];
+  if (doc["fan_cut_rest_minutes"].is<float>()) c.fanCutRestMinutes = doc["fan_cut_rest_minutes"];
   if (doc["water_times"].is<JsonArray>()) {
     c.waterCount = 0;
     for (JsonVariant v : doc["water_times"].as<JsonArray>()) {
@@ -166,7 +169,8 @@ void Cabinet::handleCommand(const std::string& payload, uint64_t nowMs, int64_t 
       case ManualResult::FanResting: {
         uint32_t wait = control_.fanWaitSeconds(nowMs);
         char reason[96];
-        snprintf(reason, sizeof(reason), "พัดลมเพิ่งปิด รออีก %u วินาที", (unsigned)wait);
+        if (wait > 60) snprintf(reason, sizeof(reason), "พัดลมอยู่ในช่วงพัก รออีก %u นาที", (unsigned)((wait + 59) / 60));
+        else snprintf(reason, sizeof(reason), "พัดลมอยู่ในช่วงพัก รออีก %u วินาที", (unsigned)wait);
         return ack(id, "failed", reason);
       }
       case ManualResult::Done: return ack(id, "done", "");

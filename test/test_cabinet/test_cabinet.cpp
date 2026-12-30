@@ -161,6 +161,27 @@ void test_manual_off_stays_off_until_released() {
   TEST_ASSERT_TRUE(c.control().fan());
 }
 
+void test_fan_cycle_settings_and_refusal_message() {
+  Fake t; Cabinet c(&t);
+  c.onMessage("config", R"({"fan_max_run_minutes":1,"fan_cut_rest_minutes":5,"updated_at_ms":9})", 0, kEpoch, 420);
+  TEST_ASSERT_EQUAL_FLOAT(1, c.control().config().fanMaxRunMinutes);
+  c.onMessage("config", R"({"fan_cut_rest_minutes":0,"updated_at_ms":10})", 0, kEpoch, 420);
+  TEST_ASSERT_EQUAL_FLOAT(5, c.control().config().fanCutRestMinutes);  // 0 ไม่รับ
+  SensorSample s = good(38, 50);
+  c.tick(0, kEpoch, 420, &s, 1);
+  c.run(60000, kEpoch + 60, 420);
+  TEST_ASSERT_FALSE(c.control().fan());
+  c.onMessage("command", R"({"command_id":"r1","actuator":"fan","action":"on","expires_at":1800000100})", 61000, kEpoch + 61, 420);
+  TEST_ASSERT_NOT_NULL(strstr(t.last("ack")->payload.c_str(), "พัดลมอยู่ในช่วงพัก รออีก 5 นาที"));
+  c.onMessage("server", R"({"online":true})", 61000, kEpoch + 61, 420);
+  c.onMessage("config", R"({"fan_on_temp":99,"updated_at_ms":1})", 61000, kEpoch + 61, 420);  // เก่ากว่า
+  c.run(62000, kEpoch + 62, 420);
+  JsonDocument d;
+  deserializeJson(d, t.last("config_state")->payload);
+  TEST_ASSERT_EQUAL_FLOAT(1, d["fan_max_run_minutes"].as<float>());
+  TEST_ASSERT_EQUAL_FLOAT(5, d["fan_cut_rest_minutes"].as<float>());
+}
+
 void test_panel_manual_works_without_clock_or_server() {
   Fake t; Cabinet c(&t);
   SensorSample s = good(30, 50);  // เย็นและชื้นพอ: อัตโนมัติปิดทั้งคู่
@@ -208,6 +229,7 @@ int main(int, char**) {
   RUN_TEST(test_command_flow_and_dedupe);
   RUN_TEST(test_fan_on_is_refused_while_resting);
   RUN_TEST(test_manual_off_stays_off_until_released);
+  RUN_TEST(test_fan_cycle_settings_and_refusal_message);
   RUN_TEST(test_panel_manual_works_without_clock_or_server);
   RUN_TEST(test_panel_manual_follows_safety_rules);
   return UNITY_END();

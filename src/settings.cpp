@@ -41,6 +41,8 @@ void load() {
   c.manualMinutes = prefs.getUShort("manualM", d.manualMinutes);
   c.lostRounds = prefs.getUShort("lostN", d.lostRounds);
   c.fanRestSeconds = prefs.getUShort("fanRest", d.fanRestSeconds);
+  c.fanMaxRunMinutes = prefs.getFloat("fanMax", d.fanMaxRunMinutes);
+  c.fanCutRestMinutes = prefs.getFloat("fanCutR", d.fanCutRestMinutes);
   c.updatedAtMs = prefs.getULong64("stamp", 0);
   prefs.end();
   config_ = (gl::validate(c) == nullptr) ? c : d;  // ค่าในแฟลชเพี้ยน -> กลับไปค่าเริ่มต้น
@@ -87,6 +89,8 @@ void save(const gl::Config& c) {
   prefs.putUShort("manualM", c.manualMinutes);
   prefs.putUShort("lostN", c.lostRounds);
   prefs.putUShort("fanRest", c.fanRestSeconds);
+  prefs.putFloat("fanMax", c.fanMaxRunMinutes);
+  prefs.putFloat("fanCutR", c.fanCutRestMinutes);
   prefs.putULong64("stamp", c.updatedAtMs);
   prefs.end();
 }

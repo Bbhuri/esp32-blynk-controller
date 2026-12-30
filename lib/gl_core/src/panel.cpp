@@ -16,7 +16,7 @@ constexpr uint32_t kWifiIdleMs = 600000;  // หน้าตั้งค่า W
 enum Field : uint8_t {
   kTime0, kTime1, kTime2, kTime3, kTime4, kTime5, kWaterFor,
   kFanOn, kFanOff, kPumpOn, kPumpOff,
-  kPumpMax, kPumpRest, kFanWait,
+  kPumpMax, kPumpRest, kFanMax, kFanBreak, kFanWait,
   kManualOn, kReadEvery, kRecord, kLostAfter,
   kFieldCount
 };
@@ -34,7 +34,7 @@ const FieldInfo kFields[kFieldCount] = {
     {"Fan on  >", "C", 0.5f, -9.5f, 79.5f}, {"Fan off <", "C", 0.5f, -9.5f, 79.5f},
     {"Pump on <", "%", 0.5f, 0, 100},       {"Pump off >", "%", 0.5f, 0, 100},
     {"Pump max", " m", 1, 1, 120}, {"Pump rest", " m", 5, 0, 720},
-    {"Fan wait", " s", 10, 0, 600},
+    {"Fan max", " m", 5, 0, 1440}, {"Fan break", " m", 1, 1, 60}, {"Fan wait", " s", 10, 0, 600},
     {"Manual on", " m", 1, 1, 120},
     {"Read every", " s", 1, 2, 60}, {"Record", " s", 5, 5, 3600},   {"Lost after", " x", 1, 1, 10},
 };
@@ -44,7 +44,7 @@ constexpr int kGroupCount = 4;
 const Group kGroups[kGroupCount] = {
     {"Watering times", kTime0, 7},
     {"Temp / Humidity", kFanOn, 4},
-    {"Limits", kPumpMax, 3},
+    {"Limits", kPumpMax, 5},
     {"Advanced", kManualOn, 4},
 };
 constexpr int kMenuCount = kGroupCount + 1;  // หมวดทั้งหมด + WiFi setup
@@ -121,6 +121,8 @@ float Panel::getField(uint8_t f) const {
     case kPumpOff: return draft_.pumpOffHumidityPct;
     case kPumpMax: return draft_.maxRunMinutes;
     case kPumpRest: return draft_.restMinutes;
+    case kFanMax: return draft_.fanMaxRunMinutes;
+    case kFanBreak: return draft_.fanCutRestMinutes;
     case kManualOn: return draft_.manualMinutes;
     case kFanWait: return draft_.fanRestSeconds;
     case kReadEvery: return draft_.checkSeconds;
@@ -142,6 +144,8 @@ void Panel::setField(uint8_t f, float value) {
     case kPumpOff: draft_.pumpOffHumidityPct = value; break;
     case kPumpMax: draft_.maxRunMinutes = value; break;
     case kPumpRest: draft_.restMinutes = value; break;
+    case kFanMax: draft_.fanMaxRunMinutes = value; break;
+    case kFanBreak: draft_.fanCutRestMinutes = value; break;
     case kManualOn: draft_.manualMinutes = (uint16_t)value; break;
     case kFanWait: draft_.fanRestSeconds = (uint16_t)value; break;
     case kReadEvery: draft_.checkSeconds = (uint16_t)value; break;
@@ -172,6 +176,8 @@ void Panel::formatField(uint8_t f, char* out, int size) const {
   if (f <= kTime5) {
     if (value < 0) snprintf(out, size, "--:--");
     else snprintf(out, size, "%02d:%02d", (int)value / 60, (int)value % 60);
+  } else if (f == kFanMax && value == 0) {
+    snprintf(out, size, "no limit");
   } else {
     bool decimal = (f >= kFanOn && f <= kPumpOff) || value != floorf(value);  // เว็บตั้งนาทีเป็นทศนิยมได้
     snprintf(out, size, "%.*f%s", decimal ? 1 : 0, value, kFields[f].unit);

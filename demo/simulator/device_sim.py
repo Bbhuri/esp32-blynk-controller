@@ -3,6 +3,7 @@
 หัวข้อ: gl/gh1/{telemetry,state,ack,alert} ส่งออก, gl/gh1/{command,config,sim} รับเข้า
 """
 import json
+import math
 import os
 import random
 import time
@@ -51,7 +52,8 @@ def handle_command(client, cmd):
             return ack("failed", "ปั๊มอยู่ในช่วงพัก")
         wait = controller.fan_wait_seconds(time.time())
         if actuator == "fan" and action == "on" and wait > 0:
-            return ack("failed", f"พัดลมเพิ่งปิด รออีก {wait} วินาที")
+            left = f"{math.ceil(wait / 60)} นาที" if wait > 60 else f"{wait} วินาที"
+            return ack("failed", f"พัดลมอยู่ในช่วงพัก รออีก {left}")
         if action == "auto":
             controller.manual.pop(actuator, None)
         else:

@@ -254,7 +254,7 @@ void test_pump_max_must_exceed_watering() {
 }
 
 void test_every_setting_can_be_changed_at_the_cabinet() {
-  static const int kCounts[4] = {7, 4, 3, 4};
+  static const int kCounts[4] = {7, 4, 5, 4};
   for (int group = 0; group < 4; group++) {
     for (int field = 0; field < kCounts[group]; field++) {
       Rig r;
@@ -273,7 +273,7 @@ void test_every_setting_can_be_changed_at_the_cabinet() {
 }
 
 void test_values_stop_at_valid_limits() {
-  static const int kCounts[4] = {7, 4, 3, 4};
+  static const int kCounts[4] = {7, 4, 5, 4};
   for (const char* direction : {"U", "D"}) {
     for (int group = 0; group < 4; group++) {
       for (int field = 0; field < kCounts[group]; field++) {

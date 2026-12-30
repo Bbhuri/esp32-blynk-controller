@@ -1,6 +1,6 @@
 // กฎควบคุมพัดลม/ปั๊ม แปลจาก demo/simulator/control_logic.py แบบหนึ่งต่อหนึ่ง ไม่พึ่ง Arduino
 //
-// ลำดับความสำคัญ: หยุดฉุกเฉิน > ตัดปั๊มตามเวลา > คำสั่งผู้ใช้ > กฎอัตโนมัติ
+// ลำดับความสำคัญ: หยุดฉุกเฉิน > ตัดปั๊ม/พัดลมตามเวลา > คำสั่งผู้ใช้ > กฎอัตโนมัติ
 // ถ้าเซนเซอร์เสียทั้งหมด: ปิดพัดลม แต่ปั๊มยังรดตามเวลาเช้า-เย็น
 // เวลาทั้งหมดเป็นมิลลิวินาทีนับจากเปิดเครื่อง (64 บิต ไม่ล้น) ส่วนนาฬิกาจริงใช้เฉพาะเทียบเวลารดน้ำ
 #pragma once
@@ -88,7 +88,8 @@ class Control {
 
   void addEvent(Actuator who, bool on, const char* reason, const char* detail);
   void addAlert(const char* type, const char* message);
-  void record(bool fan, bool pump, int minuteOfDay, const Reading& r, const bool expired[2], bool cut);
+  void record(bool fan, bool pump, int minuteOfDay, const Reading& r, const bool expired[2], bool cut,
+              bool fanCut);
 
   Config config_;
   bool estop_ = false;
@@ -99,6 +100,8 @@ class Control {
   bool fanStopped_ = false;   // เคยปิดพัดลมตั้งแต่เปิดเครื่องหรือยัง
   uint64_t fanOffAtMs_ = 0;
   bool fanWaiting_ = false;   // กฎอัตโนมัติอยากเปิดแต่ยังพักอยู่
+  uint64_t fanSinceMs_ = 0;   // เวลาที่พัดลมเปลี่ยนจากปิดเป็นเปิดครั้งล่าสุด
+  bool fanCut_ = false;       // การปิดครั้งล่าสุดมาจากการเปิดครบเวลา จึงต้องพักนานกว่า
   bool pumpSinceValid_ = false;
   uint64_t pumpSinceMs_ = 0;
   uint64_t lockedUntilMs_ = 0;

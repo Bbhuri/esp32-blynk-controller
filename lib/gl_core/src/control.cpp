@@ -33,7 +33,12 @@ uint32_t Control::lockedSeconds(uint64_t nowMs) const {
 
 uint32_t Control::fanWaitSeconds(uint64_t nowMs) const {
   if (fan_ || !fanStopped_) return 0;
-  uint64_t until = fanOffAtMs_ + config_.fanRestSeconds * 1000ULL;
+  uint64_t rest = config_.fanRestSeconds * 1000ULL;
+  if (fanCut_) {  // ถูกปิดเพราะเปิดครบเวลา: ใช้เวลาพักที่นานกว่า
+    uint64_t cutRest = (uint64_t)(config_.fanCutRestMinutes * 60000.0f);
+    if (cutRest > rest) rest = cutRest;
+  }
+  uint64_t until = fanOffAtMs_ + rest;
   return nowMs < until ? (uint32_t)((until - nowMs + 999) / 1000) : 0;
 }
 
@@ -151,9 +156,19 @@ void Control::step(uint64_t now, const ClockInfo& clock, const Reading& r) {
   fanWaiting_ = fan && fanWaitSeconds(now) > 0 && !manual_[kFan].active;
   if (fanWaitSeconds(now) > 0) fan = false;
 
+  // พัดลมเปิดต่อเนื่องครบเวลา: ปิดพัก (ใช้กับอัตโนมัติและที่ผู้ใช้กดเปิด) เป็นการทำงานปกติ ไม่สร้างแจ้งเตือน
+  bool fanCut = fan && fan_ && cfg.fanMaxRunMinutes > 0 &&
+                now - fanSinceMs_ >= (uint64_t)(cfg.fanMaxRunMinutes * 60000.0f);
+  if (fanCut) {
+    fan = false;
+    manual_[kFan].active = false;
+    fanWaiting_ = fanAuto;  // จำไว้ว่ายังร้อน พักครบแล้วจึงกลับมาเปิดแม้อุณหภูมิอยู่ช่วงกลาง
+  }
+
   if (estop_) {
     fan = pump = false;
     fanWaiting_ = false;
+    fanCut = false;
   }
 
   if (pump && !pump_) {
@@ -161,21 +176,26 @@ void Control::step(uint64_t now, const ClockInfo& clock, const Reading& r) {
     pumpSinceValid_ = true;
   }
   if (!pump) pumpSinceValid_ = false;
-  record(fan, pump, minuteOfDay, r, expired, cut);
+  if (fan && !fan_) fanSinceMs_ = now;
+  record(fan, pump, minuteOfDay, r, expired, cut, fanCut);
   if (fan_ && !fan) {
     fanStopped_ = true;
     fanOffAtMs_ = now;
+    fanCut_ = fanCut;
   }
   fan_ = fan;
   pump_ = pump;
 }
 
 void Control::record(bool fan, bool pump, int minuteOfDay, const Reading& r, const bool expired[2],
-                     bool cut) {
+                     bool cut, bool fanCut) {
   char detail[12];
   if (fan != fan_) {
     if (estop_) addEvent(kFan, fan, "estop", "");
-    else if (expired[kFan]) addEvent(kFan, fan, "manual_end", "");
+    else if (fanCut) {
+      snprintf(detail, sizeof(detail), "%g", config_.fanMaxRunMinutes);
+      addEvent(kFan, fan, "fan_cutoff", detail);
+    } else if (expired[kFan]) addEvent(kFan, fan, "manual_end", "");
     else if (manual_[kFan].active) addEvent(kFan, fan, "manual", "");
     else if (r.lost) addEvent(kFan, fan, "sensors_lost", "");
     else {

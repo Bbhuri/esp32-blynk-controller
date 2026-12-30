@@ -26,6 +26,50 @@ class ControlLogicTest(unittest.TestCase):
         c.step(70, DAY + "10:01", 34, 50, False)
         self.assertTrue(c.fan)
 
+    def cycle(self, **changes):
+        c = Controller()
+        c.config.update({"fan_max_run_minutes": 10, "fan_cut_rest_minutes": 2, "fan_rest_seconds": 0, **changes})
+        return c
+
+    def test_fan_cuts_after_max_run_and_resumes(self):
+        for temp in (38, 34):
+            c = self.cycle()
+            c.step(0, DAY + "10:00", 37, 50, False)
+            c.step(599, DAY + "10:09", temp, 50, False)
+            self.assertTrue(c.fan)
+            c.events = []
+            self.assertEqual(c.step(600, DAY + "10:10", temp, 50, False), [])
+            self.assertFalse(c.fan)
+            self.assertEqual(self.drain(c), [("fan", False, "fan_cutoff", "10")])
+            c.step(719, DAY + "10:11", temp, 50, False)
+            self.assertFalse(c.fan)
+            c.step(720, DAY + "10:12", temp, 50, False)
+            self.assertTrue(c.fan)
+
+    def test_fan_cut_applies_to_manual_and_zero_means_unlimited(self):
+        c = self.cycle()
+        c.set_manual("fan", True, 10000)
+        c.step(1, DAY + "10:00", 30, 50, False)
+        c.step(601, DAY + "10:10", 30, 50, False)
+        self.assertFalse(c.fan)
+        self.assertNotIn("fan", c.manual)
+        d = self.cycle(fan_max_run_minutes=0)
+        d.step(0, DAY + "10:00", 37, 50, False)
+        d.step(24 * 3600, DAY + "10:00", 37, 50, False)
+        self.assertTrue(d.fan)
+
+    def test_fan_estop_during_cut_rest_does_not_shorten_it(self):
+        c = self.cycle()
+        c.step(0, DAY + "10:00", 37, 50, False)
+        c.step(600, DAY + "10:10", 37, 50, False)
+        c.set_estop(True)
+        c.step(610, DAY + "10:10", 37, 50, False)
+        c.set_estop(False)
+        c.step(620, DAY + "10:10", 37, 50, False)
+        self.assertFalse(c.fan)
+        c.step(720, DAY + "10:12", 37, 50, False)
+        self.assertTrue(c.fan)
+
     def test_watering_length_change_applies_to_current_round(self):
         for minutes in (5, 2):
             c = Controller()

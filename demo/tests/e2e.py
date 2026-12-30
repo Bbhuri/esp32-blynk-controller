@@ -168,18 +168,21 @@ def run():
     command("fan", "auto")
     check("กดอัตโนมัติ -> กลับมาเปิดตามอุณหภูมิ", wait_for(lambda: state()["fan"], 20))
 
-    def fan_alerts():
-        return [a for a in get("/alerts") if a["type"] == "fan_long_run"]
-
-    call("/config", "PUT", {**config, "fan_alert_minutes": 0.1}, keeper)
-    check("พัดลมเปิดนานเกินเวลา -> แจ้งเตือน", wait_for(lambda: len(fan_alerts()) == 1, 20), fan_alerts())
-    time.sleep(10)
-    check("ยังไม่รับทราบ -> ไม่เตือนซ้อน", len(fan_alerts()) == 1, fan_alerts())
-    check("เตือนอย่างเดียว พัดลมยังเปิดอยู่", state()["fan"])
-    call(f"/alerts/{fan_alerts()[0]['id']}/ack", "POST", {}, keeper)
-    time.sleep(2)
-    check("รับทราบแล้ว -> นับเวลาใหม่ ไม่เตือนทันที", len(fan_alerts()) == 1, fan_alerts())
-    check("ครบอีกรอบ -> เตือนซ้ำ", wait_for(lambda: len(fan_alerts()) == 2, 20), fan_alerts())
+    # พัดลมทำงานเป็นรอบ: เปิดครบเวลาแล้วปิดพัก พักครบแล้วเปิดเอง
+    sim(temp=30)
+    wait_for(lambda: not state()["fan"])
+    alerts_before = len(get("/alerts"))
+    call("/config", "PUT", {**config, "fan_max_run_minutes": 0.1, "fan_cut_rest_minutes": 0.2}, keeper)
+    time.sleep(6)
+    sim(temp=40)
+    check("ร้อน -> พัดลมเปิด (รอบทำงาน)", wait_for(lambda: state()["fan"]))
+    check("ครบเวลา -> พัดลมปิดพัก", wait_for(lambda: not state()["fan"] and state()["fan_wait_seconds"] > 0, 20))
+    sim(temp=34)
+    check("log: พัดลมปิดเพราะเปิดครบเวลา", logged("fan", False, "fan_cutoff"))
+    result = command("fan", "on")
+    check("ระหว่างพักกดเปิดไม่ได้ พร้อมบอกเวลาที่เหลือ", result[0] == "failed" and "ช่วงพัก รออีก" in result[1], result)
+    check("พักครบแล้วเปิดเองแม้อุณหภูมิอยู่ช่วงกลาง", wait_for(lambda: state()["fan"], 25))
+    check("ตัดพัดลมตามรอบไม่สร้างแจ้งเตือน", len(get("/alerts")) == alerts_before, get("/alerts")[:2])
     call("/config", "PUT", config, keeper)
     sim(temp=30)
     wait_for(lambda: not state()["fan"])
@@ -188,7 +191,7 @@ def run():
     command("fan", "on")
     command("fan", "off")
     result = command("fan", "on")
-    check("พัดลมเพิ่งปิด -> สั่งเปิดทันทีไม่ได้", result[0] == "failed" and "พัดลมเพิ่งปิด" in result[1], result)
+    check("พัดลมเพิ่งปิด -> สั่งเปิดทันทีไม่ได้", result[0] == "failed" and "พัดลมอยู่ในช่วงพัก" in result[1], result)
     check("สถานะบอกเวลาพักพัดลมที่เหลือ", wait_for(lambda: state().get("fan_wait_seconds", 0) > 0))
     command("fan", "auto")
     call("/config", "PUT", config, keeper)
@@ -209,6 +212,13 @@ def run():
     from_cabinet(old_stamp + 10**9, fan_on_temp=37.5)
     check("ค่าที่ตู้แก้ใหม่กว่า -> เซิร์ฟเวอร์รับ", wait_for(lambda: get("/config")["fan_on_temp"] == 37.5))
     check("ประวัติบันทึกว่าตู้ควบคุมเป็นคนแก้", wait_for(lambda: any(a["user"] == "ตู้ควบคุม" for a in get("/audit"))))
+    # ตู้เฟิร์มแวร์เก่าไม่ส่งคีย์ใหม่: ค่าที่ตั้งไว้ต้องไม่ถูกรีเซ็ต
+    call("/config", "PUT", {**config, "fan_max_run_minutes": 90, "fan_cut_rest_minutes": 7}, keeper)
+    old_cabinet = {k: v for k, v in config.items() if k not in ("fan_max_run_minutes", "fan_cut_rest_minutes")}
+    stamp = get("/config")["updated_at_ms"] + 10**9
+    bus.publish("gl/gh1/config_state", json.dumps({**old_cabinet, "fan_on_temp": 37.5, "updated_at_ms": stamp}), qos=1).wait_for_publish(5)
+    check("config_state ที่ไม่มีคีย์ใหม่ไม่รีเซ็ตค่า", wait_for(lambda: get("/config")["updated_at_ms"] == stamp)
+          and (get("/config")["fan_max_run_minutes"], get("/config")["fan_cut_rest_minutes"]) == (90, 7), get("/config"))
     from_cabinet(1, fan_on_temp=39)
     time.sleep(2)
     check("ค่าที่ตู้ส่งมาเก่ากว่า -> ถูกทิ้ง", get("/config")["fan_on_temp"] == 37.5)

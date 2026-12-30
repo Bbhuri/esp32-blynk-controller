@@ -250,6 +250,97 @@ void test_fan_rests_before_restarting() {
   TEST_ASSERT_TRUE(d.fan());
 }
 
+static Config cycleConfig() {
+  Config c = defaultConfig();
+  c.fanMaxRunMinutes = 10;
+  c.fanCutRestMinutes = 2;
+  c.fanRestSeconds = 0;
+  return c;
+}
+
+// ครบเวลาแล้วปิด พักครบแล้วเปิดเอง ทั้งตอนร้อนเกินค่าเปิดและตอนอยู่ช่วงกลาง
+void test_fan_cuts_after_max_run_and_resumes() {
+  const float temps[] = {38, 34};
+  for (float temp : temps) {
+    Control c(cycleConfig());
+    Got g[8];
+    c.step(0, at(10, 0), ok(37, 50));
+    c.step(sec(599), at(10, 9), ok(temp, 50));
+    TEST_ASSERT_TRUE(c.fan());
+    drain(c, g);
+    c.step(sec(600), at(10, 10), ok(temp, 50));
+    TEST_ASSERT_FALSE(c.fan());
+    TEST_ASSERT_EQUAL(1, drain(c, g));
+    TEST_ASSERT_EQUAL_STRING("fan_cutoff", g[0].reason);
+    TEST_ASSERT_EQUAL_STRING("10", g[0].detail);
+    Alert a[kMaxAlerts];
+    TEST_ASSERT_EQUAL(0, c.takeAlerts(a, kMaxAlerts));  // เป็นการทำงานปกติ ไม่เตือน
+    TEST_ASSERT_EQUAL(120, c.fanWaitSeconds(sec(600)));
+    c.step(sec(719), at(10, 11), ok(temp, 50));
+    TEST_ASSERT_FALSE(c.fan());
+    c.step(sec(720), at(10, 12), ok(temp, 50));
+    TEST_ASSERT_TRUE(c.fan());
+  }
+}
+
+void test_fan_cut_rest_uses_the_longer_time() {
+  Config cfg = cycleConfig();
+  cfg.fanRestSeconds = 300;  // ยาวกว่าพัก 2 นาที
+  Control c(cfg);
+  c.step(0, at(10, 0), ok(37, 50));
+  c.step(sec(600), at(10, 10), ok(37, 50));
+  TEST_ASSERT_EQUAL(300, c.fanWaitSeconds(sec(600)));
+  // ปิดธรรมดาครั้งถัดไปกลับมาใช้พักทั่วไป
+  cfg.fanRestSeconds = 30;
+  Control d(cfg);
+  d.step(0, at(10, 0), ok(37, 50));
+  d.step(sec(600), at(10, 10), ok(37, 50));
+  d.step(sec(720), at(10, 12), ok(37, 50));
+  d.step(sec(721), at(10, 12), ok(30, 50));
+  TEST_ASSERT_EQUAL(30, d.fanWaitSeconds(sec(721)));
+}
+
+void test_fan_cut_applies_to_manual_and_zero_means_unlimited() {
+  Control c(cycleConfig());
+  c.step(0, at(10, 0), ok(30, 50));
+  c.setManual(kFan, true, sec(10000));
+  c.step(sec(1), at(10, 0), ok(30, 50));
+  c.step(sec(601), at(10, 10), ok(30, 50));
+  TEST_ASSERT_FALSE(c.fan());
+  TEST_ASSERT_FALSE(c.hasManual(kFan));  // ล้างคำสั่งเปิดเอง
+  c.step(sec(721), at(10, 12), ok(30, 50));
+  TEST_ASSERT_FALSE(c.fan());  // อากาศไม่ร้อน ไม่เปิดเอง
+
+  Config unlimited = cycleConfig();
+  unlimited.fanMaxRunMinutes = 0;
+  Control d(unlimited);
+  d.step(0, at(10, 0), ok(37, 50));
+  d.step(sec(24 * 3600), at(10, 0, 1), ok(37, 50));
+  TEST_ASSERT_TRUE(d.fan());
+}
+
+void test_fan_estop_during_cut_rest_does_not_shorten_it() {
+  Control c(cycleConfig());
+  Got g[8];
+  c.step(0, at(10, 0), ok(37, 50));
+  c.step(sec(600), at(10, 10), ok(37, 50));
+  c.setEstop(true);
+  c.step(sec(610), at(10, 10), ok(37, 50));
+  c.setEstop(false);
+  c.step(sec(620), at(10, 10), ok(37, 50));
+  TEST_ASSERT_FALSE(c.fan());
+  c.step(sec(720), at(10, 12), ok(37, 50));
+  TEST_ASSERT_TRUE(c.fan());
+
+  Control d(cycleConfig());  // ครบเวลาพร้อมหยุดฉุกเฉิน: เหตุผลต้องเป็น estop
+  d.step(0, at(10, 0), ok(37, 50));
+  drain(d, g);
+  d.setEstop(true);
+  d.step(sec(600), at(10, 10), ok(37, 50));
+  drain(d, g);
+  TEST_ASSERT_EQUAL_STRING("estop", g[0].reason);
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_defaults_are_valid);
@@ -266,5 +357,9 @@ int main(int, char**) {
   RUN_TEST(test_reboot_during_rest_rests_again);
   RUN_TEST(test_runs_past_32bit_millis);
   RUN_TEST(test_fan_rests_before_restarting);
+  RUN_TEST(test_fan_cuts_after_max_run_and_resumes);
+  RUN_TEST(test_fan_cut_rest_uses_the_longer_time);
+  RUN_TEST(test_fan_cut_applies_to_manual_and_zero_means_unlimited);
+  RUN_TEST(test_fan_estop_during_cut_rest_does_not_shorten_it);
   return UNITY_END();
 }

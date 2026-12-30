@@ -19,7 +19,7 @@ function detailText(target) {
     + `ปั๊ม ${c.pump_on_hum}/${c.pump_off_hum} %RH · สูงสุด ${c.max_run_minutes} นาที พัก ${c.rest_minutes} นาที`
     + (c.check_seconds ? ` · อ่านทุก ${c.check_seconds} วิ บันทึกทุก ${c.record_seconds} วิ · สั่งเปิดมีผล ${c.manual_minutes} นาที` : '')
     + (c.fan_rest_seconds != null ? ` · พัดลมพัก ${c.fan_rest_seconds} วิ` : '')
-    + (c.fan_alert_minutes != null ? ` · เตือนพัดลมนานเกิน ${c.fan_alert_minutes} นาที` : '');
+    + (c.fan_max_run_minutes != null ? ` · พัดลมเปิดสูงสุด ${c.fan_max_run_minutes} นาที พัก ${c.fan_cut_rest_minutes} นาที` : '');
 }
 
 /** รหัสเหตุผลจากตู้ -> ข้อความ (ตู้ส่งเป็นรหัส ภาษาไทยอยู่ที่หน้าเว็บ) */
@@ -33,6 +33,7 @@ const REASON = {
   manual: () => 'ผู้ใช้สั่ง (เว็บหรือหน้าตู้)',
   manual_end: () => 'คำสั่งมือหมดเวลา กลับเป็นอัตโนมัติ',
   cutoff: (d) => `ปั๊มทำงานครบ ${d} นาที จึงตัดและพัก`,
+  fan_cutoff: (d) => `พัดลมเปิดครบ ${d} นาที จึงปิดพัก`,
   estop: () => 'หยุดฉุกเฉิน',
   sensors_lost: () => 'เซนเซอร์เสีย ปิดพัดลม',
 };

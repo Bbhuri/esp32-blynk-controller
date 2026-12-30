@@ -137,7 +137,7 @@ function Controls({ s, online, onState }) {
             <div key={device}>
               <Group justify="space-between" mb={6}>
                 <Text fw={600}>{DEVICE[device]}</Text>
-                <Badge variant="light" color={s[device] ? 'green' : 'gray'} tt="none">{s[device] ? 'กำลังทำงาน' : mode === 'off' ? 'ปิดค้างไว้' : device === 'fan' && s.fan_wait_seconds > 0 ? `พักอีก ${s.fan_wait_seconds} วิ` : 'หยุดอยู่'}</Badge>
+                <Badge variant="light" color={s[device] ? 'green' : 'gray'} tt="none">{s[device] ? 'กำลังทำงาน' : mode === 'off' ? 'ปิดค้างไว้' : device === 'fan' && s.fan_wait_seconds > 0 ? s.fan_wait_seconds > 60 ? `พักอีก ${Math.ceil(s.fan_wait_seconds / 60)} นาที` : `พักอีก ${s.fan_wait_seconds} วิ` : 'หยุดอยู่'}</Badge>
               </Group>
               <Button.Group>
                 {['on', 'off', 'auto'].map((action) => (
